@@ -15,11 +15,11 @@ enum Tab: String, CaseIterable, Identifiable {
     }
     var symbol: String {
         switch self {
-        case .discover: "sparkles"
+        case .discover: "house"
         case .search: "magnifyingglass"
         case .notes: "leaf"
-        case .collection: "square.stack.3d.up"
-        case .more: "circle.grid.2x2"
+        case .collection: "books.vertical"
+        case .more: "ellipsis"
         }
     }
 }
@@ -27,7 +27,7 @@ enum Tab: String, CaseIterable, Identifiable {
 struct RootView: View {
     @State private var tab: Tab = .discover
     @State private var paths: [Tab: NavigationPath] = [:]
-    @ObservedObject private var engine = FragranticaEngine.shared
+    @ObservedObject private var browser = BrowserLoader.shared
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -49,8 +49,8 @@ struct RootView: View {
             }
         }
         .ignoresSafeArea(.keyboard)
-        .background(FragranticaHost().frame(width: 1, height: 1))
-        .sheet(isPresented: $engine.verifying) {
+        .background(BrowserHost().frame(width: 1, height: 1))
+        .sheet(isPresented: $browser.verifying) {
             VerificationSheet()
                 .presentationDetents([.large])
                 .interactiveDismissDisabled(false)
@@ -88,12 +88,13 @@ struct RouteDestination: View {
         case .family(let name): FamilyView(family: name)
         case .article(let id): ArticleView(articleId: id)
         case .live(let ref):
-            if ref.slug.hasPrefix("frag:"), let f = FragranticaRef(url: String(ref.slug.dropFirst(5))) {
-                FragranticaPerfumeView(ref: f)
+            if ref.slug.hasPrefix("web:") {
+                let key = String(ref.slug.dropFirst(4))
+                WebPerfumeView(perfume: WebPerfume(fragranticaURL: key) ?? WebPerfume(parfumoURL: key) ?? WebPerfume(name: ref.name, house: ref.house))
             } else {
                 LivePerfumeView(ref: ref)
             }
-        case .fragrantica(let ref): FragranticaPerfumeView(ref: ref)
+        case .web(let p): WebPerfumeView(perfume: p)
         case .liveHouse(let name): LiveHouseView(name: name)
         case .liveFamily(let id): LiveFamilyView(familyId: id)
         case .liveNote(let name): LiveNoteView(name: name)
@@ -117,33 +118,38 @@ struct AuraeTabBar: View {
                     onTap(t)
                     withAnimation(Theme.bouncy) { selection = t }
                 } label: {
-                    VStack(spacing: 4) {
+                    VStack(spacing: 5) {
                         Image(systemName: t.symbol)
-                            .font(.system(size: 18, weight: .semibold))
-                            .symbolEffect(.bounce.down, value: selection == t)
-                        Text(t.title).font(Theme.label(10, .semibold))
-                    }
-                    .foregroundStyle(selection == t ? Theme.ink : Theme.muted)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
-                    .background {
-                        if selection == t {
-                            Capsule()
-                                .fill(Theme.accent)
-                                .matchedGeometryEffect(id: "tab", in: ns)
-                                .shadow(color: Theme.gold.opacity(0.45), radius: 10, y: 4)
+                            .font(.system(size: 17, weight: selection == t ? .medium : .light))
+                            .frame(height: 22)
+                        Text(t.title).font(.system(size: 10, weight: .medium))
+                        ZStack {
+                            if selection == t {
+                                Capsule().fill(Theme.gold).frame(width: 14, height: 2)
+                                    .matchedGeometryEffect(id: "tab", in: ns)
+                            }
                         }
+                        .frame(height: 2)
                     }
+                    .foregroundStyle(selection == t ? Theme.cream : Theme.muted)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 10)
+                    .padding(.bottom, 6)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(PressableStyle(scale: 0.9))
+                .buttonStyle(.plain)
             }
         }
-        .padding(6)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Theme.line))
-        .shadow(color: .black.opacity(0.4), radius: 20, y: 8)
+        .padding(.horizontal, 8)
+        .background {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Theme.ink.opacity(0.82))
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
         .padding(.horizontal, 16)
-        .padding(.bottom, 4)
+        .padding(.bottom, 2)
         .sensoryFeedback(.selection, trigger: selection)
     }
 }

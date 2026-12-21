@@ -5,6 +5,7 @@ struct PerfumeDetailView: View {
     @Environment(UserStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var scrollY: CGFloat = 0
+    @State private var community = CommunityModel()
     private let catalog = Catalog.shared
 
     var body: some View {
@@ -43,8 +44,8 @@ struct PerfumeDetailView: View {
                     }
                 }
 
-                FragranticaSummary(name: p.name, house: catalog.brandName(p))
-                CommunityLinks(name: p.name, house: catalog.brandName(p))
+                CommunityPanel(name: p.name, house: catalog.brandName(p), model: community)
+                    .task { await community.load(name: p.name, house: catalog.brandName(p)) }
 
                 VStack(alignment: .leading, spacing: 14) {
                     SectionHeader(title: "Reminds me of", subtitle: "Similar accords and notes")

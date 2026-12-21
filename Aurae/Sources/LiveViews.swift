@@ -151,6 +151,7 @@ struct LivePerfumeView: View {
     @Environment(UserStore.self) private var store
     @State private var state: Loadable<Folio<ScentoPerfume>> = .loading
     @State private var neighbours: [ScentoRef] = []
+    @State private var community = CommunityModel()
 
     private var userId: String { ref.id }
 
@@ -261,8 +262,8 @@ struct LivePerfumeView: View {
                 block("When it shines") { WearsRow(wears: wears) }
             }
 
-            FragranticaSummary(name: ref.name, house: ref.house)
-            CommunityLinks(name: ref.name, house: ref.house)
+            CommunityPanel(name: ref.name, house: ref.house, model: community)
+                .task { await community.load(name: ref.name, house: ref.house) }
 
 
 

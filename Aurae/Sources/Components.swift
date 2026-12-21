@@ -28,13 +28,14 @@ struct Pill: View {
     var filled = false
     var body: some View {
         HStack(spacing: 5) {
-            if let symbol { Image(systemName: symbol).font(.system(size: 11, weight: .bold)) }
-            Text(text).font(Theme.label(12, .semibold))
+            if let symbol { Image(systemName: symbol).font(.system(size: 10)) }
+            Text(text).font(Theme.label(12))
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .foregroundStyle(filled ? Theme.ink : color)
-        .background(filled ? AnyShapeStyle(color) : AnyShapeStyle(color.opacity(0.14)), in: Capsule())
+        .padding(.vertical, 5)
+        .foregroundStyle(filled ? Theme.ink : Theme.cream.opacity(0.85))
+        .background(filled ? AnyShapeStyle(color) : AnyShapeStyle(Color.clear), in: Capsule())
+        .overlay(Capsule().strokeBorder(filled ? .clear : Theme.cream.opacity(0.16), lineWidth: 0.75))
     }
 }
 
@@ -348,12 +349,11 @@ struct LikeRating: View {
             Spacer()
             StarRating(value: r, size: 24) { v in
                 withAnimation(Theme.bouncy) { store.setRating(v, perfumeId) }
-                if store.entry(perfumeId).rating == 5 { burst += 1 }
             }
         }
         .padding(16)
         .card()
-        .overlay(alignment: .trailing) { HeartBurst(trigger: burst).padding(.trailing, 40) }
+        .sensoryFeedback(.selection, trigger: r)
         .animation(Theme.spring, value: r)
     }
 }

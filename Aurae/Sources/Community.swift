@@ -1,0 +1,534 @@
+import Foundation
+import SwiftUI
+import WebKit
+
+// One place that finds a perfume on Fragrantica and Parfumo and reads its headline figures.
+// Only aggregate numbers, note/accord names, the year and (Fragrantica) the bottle photo address are kept.
+// No review text is read or stored. Pages are fetched directly; a hidden browser is only a fallback.
+
+struct FragranticaData: Codable, Hashable {
+    var url: String
+    var rating: Double?
+    var votes: Int?
+    var accords: [Weighted] = []
+    var top: [String] = []
+    var heart: [String] = []
+    var base: [String] = []
+    var year: Int?
+    var audience: String?
+    var photo: String?
+}
+
+struct ParfumoData: Codable, Hashable {
+    struct Score: Codable, Hashable {
+        let label: String
+        let value: Double
+        let votes: Int?
+    }
+    var url: String
+    var scores: [Score] = []
+    var ranking: String?
+    var accords: [String] = []
+    var top: [String] = []
+    var heart: [String] = []
+    var base: [String] = []
+    var year: Int?
+
+    var overall: Score? { scores.first { $0.label == "Scent" } }
+}
+
+struct Weighted: Codable, Hashable {
+    let name: String
+    let strength: Double
+}
+
+struct CommunityLinksFound: Codable, Hashable {
+    var fragrantica: String?
+    var parfumo: String?
+}
+
+/// A perfume found on the web, before we know anything else about it.
+struct WebPerfume: Codable, Hashable, Identifiable {
+    var name: String
+    var house: String
+    var fragrantica: String?
+    var parfumo: String?
+    var id: String { Normal.key(name, house) }
+
+    var fragranticaID: String? {
+        guard let f = fragrantica, let m = f.range(of: #"-(\d+)\.html"#, options: .regularExpression) else { return nil }
+        return String(f[m].dropFirst().dropLast(5))
+    }
+
+    /// Fragrantica's own bottle photo for this perfume (shown as a credited reference).
+    var photoURL: URL? {
+        fragranticaID.flatMap { URL(string: "https://fimgs.net/mdimg/perfume-thumbs/375x500.\($0).jpg") }
+    }
+
+    var asRemote: RemoteRef {
+        RemoteRef(slug: "web:" + (fragrantica ?? parfumo ?? id), name: name, house: house, family: "")
+    }
+
+    init(name: String, house: String, fragrantica: String? = nil, parfumo: String? = nil) {
+        self.name = name; self.house = house; self.fragrantica = fragrantica; self.parfumo = parfumo
+    }
+
+    init?(fragranticaURL u: String) {
+        guard let url = URL(string: u) else { return nil }
+        let p = url.pathComponents.filter { $0 != "/" }
+        guard p.count >= 3, p[0] == "perfume" else { return nil }
+        var file = p[2].replacingOccurrences(of: ".html", with: "")
+        if let d = file.lastIndex(of: "-"), Int(file[file.index(after: d)...]) != nil { file = String(file[..<d]) }
+        self.init(name: Normal.pretty(file, sep: "-"), house: Normal.pretty(p[1], sep: "-"), fragrantica: u)
+    }
+
+    init?(parfumoURL u: String) {
+        guard let url = URL(string: u) else { return nil }
+        let p = url.pathComponents.filter { $0 != "/" }
+        guard p.count >= 3, p[0] == "Perfumes" else { return nil }
+        self.init(name: Normal.pretty(p[2], sep: "_"), house: Normal.pretty(p[1], sep: "_"), parfumo: u)
+    }
+}
+
+enum Normal {
+    static func pretty(_ s: String, sep: Character) -> String {
+        (s.removingPercentEncoding ?? s).split(separator: sep).joined(separator: " ")
+    }
+    static func words(_ s: String) -> String {
+        s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .init(identifier: "en"))
+            .lowercased()
+            .replacingOccurrences(of: "&", with: " and ")
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+    static func key(_ name: String, _ house: String) -> String { words(name) + "|" + words(house) }
+
+    /// How well a found (name, house) matches the one we want. 0 = no match.
+    static func match(_ name: String, _ house: String, want wn: String, _ wh: String) -> Int {
+        let n = words(name), h = words(house), a = words(wn), b = words(wh)
+        var s = 0
+        if n == a { s += 10 } else if n.hasPrefix(a) || a.hasPrefix(n) { s += 6 } else if n.contains(a) || a.contains(n) { s += 3 }
+        let hw = Set(h.split(separator: " ")), bw = Set(b.split(separator: " "))
+        if h == b { s += 6 } else if !hw.isDisjoint(with: bw) { s += 3 }
+        for flanker in ["intense", "extrait", "parfum", "elixir", "absolu", "sport", "night", "noir", "eau fraiche", "privee"] {
+            if n.contains(flanker) != a.contains(flanker) { s -= 2 }
+        }
+        return n.isEmpty ? 0 : max(0, s)
+    }
+}
+
+enum CommunityError: LocalizedError {
+    case blocked, notFound, timeout, unreadable
+    var errorDescription: String? {
+        switch self {
+        case .blocked: "The site is asking for a browser check."
+        case .notFound: "Not listed on this site."
+        case .timeout: "The site took too long to answer."
+        case .unreadable: "Couldn't read the figures on this page."
+        }
+    }
+}
+
+// MARK: - Cache
+
+enum CommunityCache {
+    private static let maxAge: TimeInterval = 7 * 24 * 3600
+    private struct Entry<T: Codable>: Codable { let at: Date; let value: T }
+
+    private static var dir: URL {
+        let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("community", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+    private static func file(_ key: String) -> URL {
+        let safe = key.data(using: .utf8)!.base64EncodedString().replacingOccurrences(of: "/", with: "_").prefix(150)
+        return dir.appendingPathComponent(String(safe) + ".json")
+    }
+    static func get<T: Codable>(_ key: String, _ type: T.Type) -> T? {
+        guard let d = try? Data(contentsOf: file(key)), let e = try? JSONDecoder().decode(Entry<T>.self, from: d),
+              Date().timeIntervalSince(e.at) < maxAge else { return nil }
+        return e.value
+    }
+    static func set<T: Codable>(_ key: String, _ value: T) {
+        if let d = try? JSONEncoder().encode(Entry(at: .now, value: value)) { try? d.write(to: file(key), options: .atomic) }
+    }
+}
+
+// MARK: - Fetching
+
+actor Community {
+    static let shared = Community()
+
+    private let session: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = 12
+        c.httpAdditionalHeaders = [
+            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+            "Accept": "text/html,application/xhtml+xml",
+            "Accept-Language": "en-US,en;q=0.9",
+        ]
+        c.urlCache = URLCache(memoryCapacity: 4 << 20, diskCapacity: 40 << 20)
+        return URLSession(configuration: c)
+    }()
+
+    private var inflight: [String: Task<String, Error>] = [:]
+
+    /// Page HTML, directly or (if the site blocks plain requests) through the hidden browser.
+    func html(_ url: URL, allowBrowser: Bool = true) async throws -> String {
+        let key = url.absoluteString
+        if let t = inflight[key] { return try await t.value }
+        let task = Task<String, Error> {
+            do {
+                let (data, resp) = try await session.data(from: url)
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                let body = String(decoding: data, as: UTF8.self)
+                if (200..<300).contains(code), !Self.isChallenge(body) { return body }
+                if code == 404 { throw CommunityError.notFound }
+            } catch let e as CommunityError {
+                throw e
+            } catch {
+                // fall through to the browser
+            }
+            guard allowBrowser else { throw CommunityError.blocked }
+            return try await BrowserLoader.shared.html(url)
+        }
+        inflight[key] = task
+        defer { inflight[key] = nil }
+        return try await task.value
+    }
+
+    static func isChallenge(_ body: String) -> Bool {
+        body.count < 20_000 && (body.contains("cf-chl") || body.contains("Just a moment") || body.contains("challenge-platform"))
+    }
+
+    // MARK: Search engines → perfume page links
+
+    /// Finds Fragrantica and Parfumo perfume pages for a free-text query.
+    func webSearch(_ query: String) async -> [WebPerfume] {
+        async let ddg = engineLinks("https://html.duckduckgo.com/html/?q=", query)
+        async let bing = engineLinks("https://www.bing.com/search?setlang=en&q=", query)
+        var all = await ddg
+        if all.count < 4 { all += await bing }
+        // Merge Fragrantica + Parfumo entries for the same perfume.
+        var out: [String: WebPerfume] = [:]
+        var order: [String] = []
+        for p in all {
+            if var existing = out[p.id] {
+                existing.fragrantica = existing.fragrantica ?? p.fragrantica
+                existing.parfumo = existing.parfumo ?? p.parfumo
+                out[p.id] = existing
+            } else {
+                out[p.id] = p
+                order.append(p.id)
+            }
+        }
+        return order.compactMap { out[$0] }
+    }
+
+    private func engineLinks(_ base: String, _ query: String) async -> [WebPerfume] {
+        let q = "\(query) perfume (site:fragrantica.com/perfume OR site:parfumo.com/Perfumes)"
+        guard let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: base + enc),
+              let html = try? await html(url, allowBrowser: false) else { return [] }
+        let decoded = (html.removingPercentEncoding ?? html) + html
+        var found: [WebPerfume] = []
+        var seen = Set<String>()
+        for m in decoded.matches(of: /https?:\/\/www\.fragrantica\.com\/perfume\/[A-Za-z0-9_\-%.]+\/[A-Za-z0-9_\-%.]+-\d+\.html/) {
+            let u = String(m.0)
+            if seen.insert(u).inserted, let p = WebPerfume(fragranticaURL: u) { found.append(p) }
+        }
+        for m in decoded.matches(of: /https?:\/\/www\.parfumo\.com\/Perfumes\/[A-Za-z0-9_\-%.]+\/[A-Za-z0-9_\-%.]+/) {
+            var u = String(m.0)
+            while u.hasSuffix(".") { u.removeLast() }
+            if seen.insert(u).inserted, let p = WebPerfume(parfumoURL: u) { found.append(p) }
+        }
+        return found
+    }
+
+    /// Finds the two site pages for a known perfume.
+    func links(name: String, house: String) async -> CommunityLinksFound {
+        let key = "links|" + Normal.key(name, house)
+        if let c = CommunityCache.get(key, CommunityLinksFound.self), c.fragrantica != nil || c.parfumo != nil { return c }
+        let hits = await webSearch("\(name) \(house)")
+        func best(_ list: [WebPerfume]) -> WebPerfume? {
+            list.map { ($0, Normal.match($0.name, $0.house, want: name, house)) }
+                .filter { $0.1 >= 9 }
+                .max { $0.1 < $1.1 }?.0
+        }
+        var result = CommunityLinksFound(
+            fragrantica: best(hits.filter { $0.fragrantica != nil })?.fragrantica,
+            parfumo: best(hits.filter { $0.parfumo != nil })?.parfumo
+        )
+        // Parfumo addresses are predictable; try the direct one if search missed it.
+        if result.parfumo == nil {
+            let guess = "https://www.parfumo.com/Perfumes/\(Self.underscored(house))/\(Self.underscored(name))"
+            if let u = URL(string: guess), (try? await html(u, allowBrowser: false)) != nil { result.parfumo = guess }
+        }
+        if result.fragrantica != nil || result.parfumo != nil { CommunityCache.set(key, result) }
+        return result
+    }
+
+    static func underscored(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "")
+            .split(whereSeparator: { $0 == " " || $0 == "'" })
+            .joined(separator: "_")
+            .addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? s
+    }
+
+    // MARK: Page readers
+
+    func fragrantica(_ url: String) async throws -> FragranticaData {
+        if let c = CommunityCache.get("f|" + url, FragranticaData.self) { return c }
+        guard let u = URL(string: url) else { throw CommunityError.notFound }
+        let html = try await html(u)
+        let d = Parse.fragrantica(html, url: url)
+        guard d.rating != nil || !d.accords.isEmpty else { throw CommunityError.unreadable }
+        CommunityCache.set("f|" + url, d)
+        return d
+    }
+
+    func parfumo(_ url: String) async throws -> ParfumoData {
+        if let c = CommunityCache.get("p|" + url, ParfumoData.self) { return c }
+        guard let u = URL(string: url) else { throw CommunityError.notFound }
+        let html = try await html(u)
+        let d = Parse.parfumo(html, url: url)
+        guard !d.scores.isEmpty || !d.top.isEmpty || !d.heart.isEmpty else { throw CommunityError.unreadable }
+        CommunityCache.set("p|" + url, d)
+        return d
+    }
+}
+
+// MARK: - Parsers (aggregate figures and names only)
+
+enum Parse {
+    static func text(_ html: String) -> String {
+        var s = html
+        s = s.replacingOccurrences(of: #"<script[\s\S]*?</script>"#, with: " ", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"<style[\s\S]*?</style>"#, with: " ", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"<(br|/p|/div|/li|/h\d|/a|/span|/td|/tr)[^>]*>"#, with: "\n", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression)
+        s = decodeEntities(s)
+        let lines = s.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression) }
+        return lines.filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    static func decodeEntities(_ s: String) -> String {
+        var r = s
+        for (k, v) in ["&amp;": "&", "&quot;": "\"", "&#39;": "'", "&apos;": "'", "&nbsp;": " ", "&lt;": "<", "&gt;": ">", "&eacute;": "é", "&egrave;": "è"] {
+            r = r.replacingOccurrences(of: k, with: v)
+        }
+        return r
+    }
+
+    static func number(_ s: Substring) -> Double? { Double(s.replacingOccurrences(of: ",", with: "")) }
+
+    static func fragrantica(_ html: String, url: String) -> FragranticaData {
+        var d = FragranticaData(url: url)
+        if let m = html.firstMatch(of: /itemprop="ratingValue"[^>]*>\s*([0-9.]+)/) { d.rating = number(m.1) }
+        if let m = html.firstMatch(of: /itemprop="ratingCount"[^>]*>\s*([0-9,]+)/) { d.votes = number(m.1).map(Int.init) }
+        let plain = text(html)
+        if d.rating == nil, let m = plain.firstMatch(of: /rating ([0-9.]+) out of 5 with ([0-9,]+) votes/) {
+            d.rating = number(m.1); d.votes = number(m.2).map(Int.init)
+        }
+        // Accord bars carry their strength as a CSS width.
+        for m in html.matches(of: /class="accord-bar"[^>]*?style="([^"]*)"[^>]*>([^<]{1,40})</) {
+            if let w = String(m.1).firstMatch(of: /width:\s*([0-9.]+)%/), let v = number(w.1) {
+                d.accords.append(Weighted(name: String(m.2).trimmingCharacters(in: .whitespaces), strength: v))
+            }
+        }
+        if d.accords.isEmpty, let r = plain.range(of: "main accords", options: .caseInsensitive) {
+            let lines = plain[r.upperBound...].split(separator: "\n").prefix(12)
+            for (i, l) in lines.enumerated() where l.count < 22 && l.rangeOfCharacter(from: .decimalDigits) == nil {
+                d.accords.append(Weighted(name: String(l), strength: max(20, 100 - Double(i) * 9)))
+            }
+            d.accords = Array(d.accords.prefix(8))
+        }
+        d.top = notes(html, from: "Top Notes", to: ["Middle Notes", "Base Notes"])
+        d.heart = notes(html, from: "Middle Notes", to: ["Base Notes"])
+        d.base = notes(html, from: "Base Notes", to: ["Vote for Ingredients", "Rating", "Performance", "Perfume Rating"])
+        if d.top.isEmpty && d.heart.isEmpty && d.base.isEmpty {
+            d.heart = Array(noteLinks(html).prefix(20))
+        }
+        if let t = html.firstMatch(of: /<title>([^<]+)<\/title>/) {
+            let title = decodeEntities(String(t.1))
+            if let y = title.firstMatch(of: /(19|20)\d\d/) { d.year = Int(y.0) }
+            if title.contains("for women and men") { d.audience = "Unisex" }
+            else if title.contains("for women") { d.audience = "Feminine" }
+            else if title.contains("for men") { d.audience = "Masculine" }
+        }
+        if let m = html.firstMatch(of: /property="og:image"\s+content="([^"]+)"/) { d.photo = String(m.1) }
+        return d
+    }
+
+    private static func noteLinks(_ html: some StringProtocol) -> [String] {
+        var out: [String] = []
+        for m in String(html).matches(of: /<a[^>]+href="[^"]*\/notes\/[^"]+"[^>]*>([\s\S]{0,400}?)<\/a>/) {
+            let name = decodeEntities(String(m.1).replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            if !name.isEmpty, name.count < 40, !out.contains(name) { out.append(name) }
+        }
+        return out
+    }
+
+    private static func notes(_ html: String, from: String, to: [String]) -> [String] {
+        guard let start = html.range(of: from) else { return [] }
+        let rest = html[start.upperBound...]
+        let end = to.compactMap { rest.range(of: $0)?.lowerBound }.min() ?? rest.index(rest.startIndex, offsetBy: min(6000, rest.count))
+        return Array(noteLinks(rest[..<end]).prefix(20))
+    }
+
+    static func parfumo(_ html: String, url: String) -> ParfumoData {
+        var d = ParfumoData(url: url)
+        let plain = text(html)
+        for label in ["Scent", "Longevity", "Sillage", "Bottle", "Value for money"] {
+            let pattern = "(?m)^" + label + "\\s*\\n?\\s*([0-9]{1,2}\\.[0-9])\\s*\\n?\\s*([0-9,]+)\\s*Ratings"
+            if let r = plain.range(of: pattern, options: .regularExpression) {
+                let chunk = String(plain[r])
+                let nums = chunk.matches(of: /([0-9][0-9.,]*)/).map { String($0.1) }
+                if nums.count >= 2, let v = Double(nums[0]) {
+                    d.scores.append(.init(label: label, value: v, votes: Int(nums[1].replacingOccurrences(of: ",", with: ""))))
+                }
+            }
+        }
+        if let m = plain.firstMatch(of: /Ranked\s+#?(\d+)\s+in\s+([^\n]{3,40})/) { d.ranking = "#\(m.1) in \(m.2)" }
+        if let m = html.firstMatch(of: /Release_Years\/(\d{4})/) { d.year = Int(m.1) }
+        func lines(after heading: String, until stops: [String], max: Int) -> [String] {
+            guard let r = plain.range(of: heading) else { return [] }
+            var out: [String] = []
+            for l in plain[r.upperBound...].split(separator: "\n") {
+                let s = String(l)
+                if stops.contains(where: { s.hasPrefix($0) }) || out.count >= max { break }
+                if s.count < 32, s.rangeOfCharacter(from: .decimalDigits) == nil, !out.contains(s) { out.append(s) }
+            }
+            return out
+        }
+        d.top = lines(after: "Top Notes", until: ["Heart Notes", "Base Notes"], max: 15)
+        d.heart = lines(after: "Heart Notes", until: ["Base Notes"], max: 15)
+        d.base = lines(after: "Base Notes", until: ["Rating", "Ratings", "Scent", "Perfumer", "Reviews", "Statements"], max: 15)
+        d.accords = lines(after: "Main accords", until: ["Fragrance Pyramid", "Top Notes", "Notes"], max: 6)
+        return d
+    }
+}
+
+// MARK: - Hidden browser fallback (bounded, never hangs)
+
+@MainActor
+final class BrowserLoader: NSObject, ObservableObject, WKNavigationDelegate {
+    static let shared = BrowserLoader()
+    @Published var verifying = false
+    let webView: WKWebView
+    private var finish: CheckedContinuation<Void, Never>?
+    private var busy = false
+
+    private override init() {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
+        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+        super.init()
+        webView.navigationDelegate = self
+    }
+
+    func html(_ url: URL) async throws -> String {
+        while busy { try await Task.sleep(for: .milliseconds(200)) }
+        busy = true
+        defer { busy = false }
+        webView.load(URLRequest(url: url))
+        await withTaskGroup(of: Void.self) { g in
+            g.addTask { @MainActor in await withCheckedContinuation { self.finish = $0 } }
+            g.addTask { try? await Task.sleep(for: .seconds(12)) }
+            await g.next()
+            g.cancelAll()
+        }
+        resumeFinish()
+        for i in 0..<16 {
+            let h = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
+            if !h.isEmpty && !Community.isChallenge(h) { return h }
+            if i == 3 { verifying = true }
+            if i > 3 && !verifying { break }
+            try await Task.sleep(for: .seconds(1))
+        }
+        // Give the person up to a minute to pass the check in the sheet.
+        for _ in 0..<60 where verifying {
+            try await Task.sleep(for: .seconds(1))
+            let h = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
+            if !h.isEmpty && !Community.isChallenge(h) { verifying = false; return h }
+        }
+        verifying = false
+        throw CommunityError.blocked
+    }
+
+    private func resumeFinish() {
+        finish?.resume()
+        finish = nil
+    }
+
+    nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        Task { @MainActor in self.resumeFinish() }
+    }
+    nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        Task { @MainActor in self.resumeFinish() }
+    }
+    nonisolated func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        Task { @MainActor in self.resumeFinish() }
+    }
+}
+
+
+/// Keeps the fallback browser inside the window (invisible) so pages run normally.
+struct BrowserHost: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        v.isUserInteractionEnabled = false
+        v.alpha = 0.011
+        v.clipsToBounds = true
+        attach(to: v)
+        return v
+    }
+    func updateUIView(_ uiView: UIView, context: Context) {
+        if !BrowserLoader.shared.verifying { attach(to: uiView) }
+    }
+    private func attach(to v: UIView) {
+        let wv = BrowserLoader.shared.webView
+        guard wv.superview !== v else { return }
+        wv.removeFromSuperview()
+        wv.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        v.addSubview(wv)
+    }
+}
+
+/// Shown only if a site asks for a "verify you're human" check; done once, the cookie is kept.
+struct VerificationSheet: View {
+    @ObservedObject var loader = BrowserLoader.shared
+    var body: some View {
+        NavigationStack {
+            VisibleWebView(webView: loader.webView)
+                .ignoresSafeArea(edges: .bottom)
+                .navigationTitle("Quick check")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) { Button("Done") { loader.verifying = false } }
+                }
+                .safeAreaInset(edge: .top) {
+                    Text("The site wants to confirm you're a person. Complete it once and Aurae carries on.")
+                        .font(Theme.label(13)).foregroundStyle(Theme.muted)
+                        .padding(.horizontal, 16).padding(.vertical, 8)
+                }
+        }
+    }
+}
+
+private struct VisibleWebView: UIViewRepresentable {
+    let webView: WKWebView
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        webView.removeFromSuperview()
+        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        webView.frame = v.bounds
+        v.addSubview(webView)
+        return v
+    }
+    func updateUIView(_ uiView: UIView, context: Context) {}
+}
