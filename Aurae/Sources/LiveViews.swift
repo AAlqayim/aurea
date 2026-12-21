@@ -151,7 +151,6 @@ struct LivePerfumeView: View {
     @Environment(UserStore.self) private var store
     @State private var state: Loadable<Folio<ScentoPerfume>> = .loading
     @State private var neighbours: [ScentoRef] = []
-    @State private var showReview = false
 
     private var userId: String { ref.id }
 
@@ -173,12 +172,14 @@ struct LivePerfumeView: View {
         .scrollIndicators(.hidden)
         .background(AmbientBackground(colors: liveColors))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                ShareCardButton(card: ShareCardView(name: ref.name, house: ref.house, liquid: liveColors,
+                                                    seed: (ref.name + ref.house).stableSeed, accords: [], rating: store.entry(userId).rating))
+            }
+        }
         .task { await load() }
         .onAppear { store.register(ref) }
-        .sheet(isPresented: $showReview) {
-            LiveReviewComposer(id: userId, name: ref.name, house: ref.house)
-                .presentationCornerRadius(32)
-        }
     }
 
     private var liveColors: [Color] {
@@ -202,43 +203,11 @@ struct LivePerfumeView: View {
                 }
             }
             Text(ref.name).font(Theme.display(38)).foregroundStyle(Theme.cream)
-            shelfRow
-            HStack {
-                Text("Your rating").font(Theme.label(13, .semibold)).foregroundStyle(Theme.muted)
-                Spacer()
-                StarRating(value: store.entry(userId).rating, size: 22) { v in
-                    withAnimation(Theme.bouncy) { store.setRating(v, userId) }
-                }
-            }
-            .padding(16)
-            .card()
+            ShelfButtons(perfumeId: userId)
+            LikeRating(perfumeId: userId)
         }
         .padding(.horizontal, 20)
         .appearIn()
-    }
-
-    private var shelfRow: some View {
-        HStack(spacing: 8) {
-            ForEach(Shelf.allCases) { shelf in
-                let on = store.isOn(shelf, userId)
-                Button {
-                    withAnimation(Theme.bouncy) { store.toggle(shelf, userId) }
-                } label: {
-                    VStack(spacing: 6) {
-                        Image(systemName: shelf.symbol).font(.system(size: 18, weight: .semibold))
-                            .symbolEffect(.bounce, value: on)
-                        Text(shelf.short).font(Theme.label(11, .semibold))
-                    }
-                    .foregroundStyle(on ? Theme.ink : Theme.cream)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background(on ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.surface), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.line))
-                }
-                .buttonStyle(PressableStyle(scale: 0.92))
-                .sensoryFeedback(.impact(weight: .light), trigger: on)
-            }
-        }
     }
 
     @ViewBuilder
@@ -292,12 +261,10 @@ struct LivePerfumeView: View {
                 block("When it shines") { WearsRow(wears: wears) }
             }
 
-            FragranticaSummary(id: userId, name: ref.name, house: ref.house)
+            FragranticaSummary(name: ref.name, house: ref.house)
             CommunityLinks(name: ref.name, house: ref.house)
 
-            block("Your votes", subtitle: "How it performs on you") { VotesPanel(perfumeId: userId) }
 
-            liveReviews
 
             if !neighbours.isEmpty {
                 VStack(alignment: .leading, spacing: 14) {
@@ -309,31 +276,6 @@ struct LivePerfumeView: View {
             ScentoCredit(link: folio.scento_page)
         }
         .appearIn(0.05)
-    }
-
-    private var liveReviews: some View {
-        let reviews = store.reviews(for: userId)
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Your notes").font(Theme.display(22)).foregroundStyle(Theme.cream)
-                Spacer()
-                Button { showReview = true } label: {
-                    Label("Write", systemImage: "square.and.pencil")
-                        .font(Theme.label(14, .semibold))
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .foregroundStyle(Theme.ink)
-                        .background(Theme.accent, in: Capsule())
-                }
-                .buttonStyle(PressableStyle())
-            }
-            ForEach(reviews) { r in
-                ReviewCard(review: r)
-                    .contextMenu {
-                        Button("Delete", systemImage: "trash", role: .destructive) { withAnimation { store.delete(r) } }
-                    }
-            }
-        }
-        .padding(.horizontal, 20)
     }
 
     private func block<C: View>(_ title: String, subtitle: String? = nil, @ViewBuilder content: () -> C) -> some View {
@@ -867,55 +809,6 @@ struct LiveFamiliesStrip: View {
         .task {
             guard families.isEmpty, let f = try? await ScentoAPI.shared.families() else { return }
             withAnimation(Theme.spring) { families = f.detail.tree ?? [] }
-        }
-    }
-}
-
-// MARK: - Review composer for live perfumes
-
-struct LiveReviewComposer: View {
-    let id: String
-    let name: String
-    let house: String
-    @Environment(UserStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
-    @State private var rating = 0
-    @State private var title = ""
-    @State private var text = ""
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    VStack(alignment: .leading) {
-                        Text(name).font(Theme.display(24)).foregroundStyle(Theme.cream)
-                        Text(house).font(Theme.label(13)).foregroundStyle(Theme.muted)
-                    }
-                    StarRating(value: rating, size: 32) { v in withAnimation(Theme.bouncy) { rating = v } }
-                    TextField("Headline (optional)", text: $title)
-                        .font(Theme.display(18)).padding(14)
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
-                    TextField("How does it smell on you?", text: $text, axis: .vertical)
-                        .lineLimit(6...14).padding(14)
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
-                }
-                .padding(20)
-            }
-            .background(Theme.ink)
-            .navigationTitle("New review")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Save") {
-                        store.add(Review(perfumeId: id, rating: rating, title: title, body: text))
-                        dismiss()
-                    }
-                    .fontWeight(.semibold)
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            .onAppear { rating = store.entry(id).rating }
         }
     }
 }

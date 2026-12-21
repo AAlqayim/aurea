@@ -32,6 +32,10 @@ struct SearchView: View {
     @State private var liveLoading = false
     @State private var liveError: String?
     @State private var kind = "any"
+    @State private var frag: [FragranticaRef] = []
+    @State private var fragLoading = false
+    @State private var fragError: String?
+    @Environment(UserStore.self) private var store
     @FocusState private var focused: Bool
     private let catalog = Catalog.shared
 
@@ -113,6 +117,8 @@ struct SearchView: View {
                 }
 
                 kindPicker
+                if query.trimmingCharacters(in: .whitespaces).isEmpty && !store.searches.isEmpty { recentSearches }
+                fragranticaSection
                 liveSection
 
                 HStack {
@@ -150,6 +156,7 @@ struct SearchView: View {
         .background(AmbientBackground())
         .toolbar(.hidden, for: .navigationBar)
         .task(id: query + "|" + kind) { await runLiveSearch() }
+        .task(id: query) { await runFragranticaSearch() }
         .sheet(isPresented: $showNoteFinder) {
             NoteFinderSheet()
                 .presentationDetents([.large])
@@ -160,6 +167,88 @@ struct SearchView: View {
                 .presentationDetents([.medium, .large])
                 .presentationCornerRadius(32)
                 .presentationBackground(.ultraThinMaterial)
+        }
+    }
+
+    private var recentSearches: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("RECENT").font(Theme.label(11, .semibold)).tracking(1.5).foregroundStyle(Theme.muted)
+                Spacer()
+                Button("Clear") { withAnimation { store.clearSearches() } }
+                    .font(Theme.label(12, .semibold)).foregroundStyle(Theme.gold)
+            }
+            FlowLayout(spacing: 6) {
+                ForEach(store.searches, id: \.self) { s in
+                    Button { query = s } label: {
+                        Label(s, systemImage: "clock.arrow.circlepath")
+                            .font(Theme.label(13))
+                            .padding(.horizontal, 12).padding(.vertical, 7)
+                            .foregroundStyle(Theme.cream)
+                            .background(Theme.surface, in: Capsule())
+                    }
+                    .buttonStyle(PressableStyle())
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+        .transition(.opacity)
+    }
+
+    @ViewBuilder
+    private var fragranticaSection: some View {
+        if query.trimmingCharacters(in: .whitespaces).count >= 3 && (kind == "any" || kind == "perfume") {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("Fragrantica", systemImage: "text.bubble.fill")
+                        .font(Theme.label(13, .semibold)).foregroundStyle(Theme.muted)
+                    Spacer()
+                    if fragLoading { ProgressView().tint(Theme.gold) }
+                    else if !frag.isEmpty { Text("\(frag.count) matches").font(Theme.label(12, .semibold)).foregroundStyle(Theme.gold) }
+                }
+                if let fragError, frag.isEmpty, !fragLoading {
+                    Text(fragError).font(Theme.label(13)).foregroundStyle(Theme.muted)
+                }
+                LazyVStack(spacing: 10) {
+                    ForEach(frag.prefix(8)) { r in
+                        NavigationLink(value: Route.fragrantica(r)) {
+                            HStack(spacing: 14) {
+                                FlaconView(seed: r.url.stableSeed, liquid: [Theme.gold, Theme.copper], title: r.name, subtitle: r.house, animated: false)
+                                    .frame(width: 44, height: 62)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(r.name).font(Theme.display(17)).foregroundStyle(Theme.cream).lineLimit(1)
+                                    Text(r.house).font(Theme.label(13)).foregroundStyle(Theme.muted).lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.muted)
+                            }
+                            .padding(10)
+                            .card(18)
+                        }
+                        .buttonStyle(PressableStyle(scale: 0.98))
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+    }
+
+    private func runFragranticaSearch() async {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard q.count >= 3 else { frag = []; fragError = nil; return }
+        try? await Task.sleep(for: .milliseconds(700))
+        guard !Task.isCancelled else { return }
+        fragLoading = true
+        defer { fragLoading = false }
+        do {
+            let r = try await FragranticaEngine.shared.search(q)
+            guard !Task.isCancelled else { return }
+            withAnimation(Theme.spring) { frag = r; fragError = r.isEmpty ? "No matches on Fragrantica." : nil }
+            store.remember(search: q)
+        } catch {
+            guard !Task.isCancelled else { return }
+            fragError = error.localizedDescription
         }
     }
 

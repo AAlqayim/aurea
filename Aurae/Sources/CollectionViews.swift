@@ -12,6 +12,7 @@ struct CollectionView: View {
                 Text("My shelf").font(Theme.display(34)).foregroundStyle(Theme.cream).padding(.horizontal, 20)
                 stats.padding(.horizontal, 20).appearIn()
                 profile.padding(.horizontal, 20).appearIn(0.06)
+                WearDiary().padding(.horizontal, 20).appearIn(0.08)
 
                 HStack(spacing: 4) {
                     ForEach(Shelf.allCases) { s in
@@ -59,19 +60,6 @@ struct CollectionView: View {
                     .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
                 }
 
-                let myReviews = store.reviews.sorted { $0.date > $1.date }
-                if !myReviews.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        SectionHeader(title: "My reviews")
-                        ForEach(myReviews) { r in
-                            NavigationLink(value: store.remoteRef(r.perfumeId).map { Route.live($0) } ?? Route.perfume(r.perfumeId)) {
-                                ReviewCard(review: r, showPerfume: true)
-                            }
-                                .buttonStyle(PressableStyle(scale: 0.98))
-                        }
-                        .padding(.horizontal, 20)
-                    }
-                }
                 TabBarSpacer()
             }
             .padding(.top, 8)
@@ -246,68 +234,3 @@ extension String {
     func ifEmpty(_ fallback: String) -> String { isEmpty ? fallback : self }
 }
 
-// MARK: - Review composer
-
-struct ReviewComposer: View {
-    let perfume: Perfume
-    let existing: Review?
-    @Environment(UserStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
-    @State private var rating = 0
-    @State private var title = ""
-    @State private var text = ""
-    @State private var saved = false
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    HStack(spacing: 14) {
-                        BottleView(perfume: perfume).frame(height: 80)
-                        VStack(alignment: .leading) {
-                            Text(perfume.name).font(Theme.display(22)).foregroundStyle(Theme.cream)
-                            Text(Catalog.shared.brandName(perfume)).font(Theme.label(13)).foregroundStyle(Theme.muted)
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Rating").font(Theme.label(13, .semibold)).foregroundStyle(Theme.muted)
-                        StarRating(value: rating, size: 32) { v in withAnimation(Theme.bouncy) { rating = v } }
-                    }
-                    TextField("Headline (optional)", text: $title)
-                        .font(Theme.display(18))
-                        .padding(14)
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
-                    TextField("How does it smell on you? How long does it last?", text: $text, axis: .vertical)
-                        .lineLimit(6...14)
-                        .padding(14)
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
-                }
-                .padding(20)
-            }
-            .background(Theme.ink)
-            .navigationTitle(existing == nil ? "New review" : "Edit review")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Save") {
-                        var r = existing ?? Review(perfumeId: perfume.id, rating: 0, title: "", body: "")
-                        r.rating = rating
-                        r.title = title
-                        r.body = text
-                        withAnimation(Theme.spring) { store.add(r) }
-                        saved.toggle()
-                        dismiss()
-                    }
-                    .fontWeight(.semibold)
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            .sensoryFeedback(.success, trigger: saved)
-            .onAppear {
-                if let e = existing { rating = e.rating; title = e.title; text = e.body }
-                else { rating = store.entry(perfume.id).rating }
-            }
-        }
-    }
-}

@@ -1,8 +1,31 @@
 import SwiftUI
 import WebKit
 
-/// Headline community figures for one perfume, read from its Fragrantica page.
-/// Only aggregate numbers are kept (score, vote counts, vote breakdowns, accord strengths). No review text or images.
+// Fragrantica integration (with the site's permission, per the app owner).
+// Only headline figures are read: score, vote counts, vote breakdowns, accord strengths and note names.
+// No review text and no images are copied; every card credits Fragrantica and links to the full page.
+
+struct FragranticaRef: Codable, Hashable, Identifiable {
+    let url: String
+    let name: String
+    let house: String
+    var id: String { url }
+
+    /// Builds a reference from a perfume URL like /perfume/Parfums-de-Marly/Layton-39314.html
+    init?(url: String) {
+        guard let u = URL(string: url), u.host?.contains("fragrantica") == true else { return nil }
+        let parts = u.pathComponents.filter { $0 != "/" }
+        guard parts.count >= 3, parts[0] == "perfume" else { return nil }
+        self.url = u.absoluteString
+        house = parts[1].replacingOccurrences(of: "-", with: " ")
+        var file = parts[2].replacingOccurrences(of: ".html", with: "")
+        if let dash = file.lastIndex(of: "-"), Int(file[file.index(after: dash)...]) != nil { file = String(file[..<dash]) }
+        name = file.replacingOccurrences(of: "-", with: " ")
+    }
+
+    var asRemote: RemoteRef { RemoteRef(slug: "frag:" + url, name: name, house: house, family: "") }
+}
+
 struct FragranticaStats: Codable, Hashable {
     struct Bucket: Codable, Hashable {
         let label: String
@@ -13,242 +36,443 @@ struct FragranticaStats: Codable, Hashable {
         let strength: Double
     }
     var url: String
+    var title: String?
+    var year: Int?
     var rating: Double?
     var votes: Int?
     var accords: [AccordValue]?
+    var top: [String]?
+    var heart: [String]?
+    var base: [String]?
     var longevity: [Bucket]?
     var sillage: [Bucket]?
     var gender: [Bucket]?
     var value: [Bucket]?
     var fetched: Date?
 
-    var hasData: Bool { rating != nil || !(accords ?? []).isEmpty || (longevity ?? []).contains { $0.votes != nil } }
+    var hasData: Bool { rating != nil || !(accords ?? []).isEmpty }
 }
 
 enum FragranticaCache {
-    private static let key = "fragrantica.stats.v1"
+    private static let statsKey = "fragrantica.stats.v2"
+    private static let urlKey = "fragrantica.urls.v2"
     private static let maxAge: TimeInterval = 7 * 24 * 3600
 
-    static func get(_ id: String) -> FragranticaStats? {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let all = try? JSONDecoder().decode([String: FragranticaStats].self, from: data),
-              let s = all[id], let f = s.fetched, Date().timeIntervalSince(f) < maxAge else { return nil }
-        return s
+    private static func load<T: Codable>(_ key: String) -> [String: T] {
+        guard let d = UserDefaults.standard.data(forKey: key), let v = try? JSONDecoder().decode([String: T].self, from: d) else { return [:] }
+        return v
+    }
+    private static func store<T: Codable>(_ key: String, _ v: [String: T]) {
+        if let d = try? JSONEncoder().encode(v) { UserDefaults.standard.set(d, forKey: key) }
     }
 
-    static func set(_ id: String, _ stats: FragranticaStats) {
-        var all: [String: FragranticaStats] = [:]
-        if let data = UserDefaults.standard.data(forKey: key),
-           let decoded = try? JSONDecoder().decode([String: FragranticaStats].self, from: data) { all = decoded }
-        all[id] = stats
-        if all.count > 300 { all = Dictionary(uniqueKeysWithValues: all.sorted { ($0.value.fetched ?? .distantPast) > ($1.value.fetched ?? .distantPast) }.prefix(300).map { ($0.key, $0.value) }) }
-        if let data = try? JSONEncoder().encode(all) { UserDefaults.standard.set(data, forKey: key) }
+    static func stats(_ url: String) -> FragranticaStats? {
+        let all: [String: FragranticaStats] = load(statsKey)
+        guard let s = all[url], let f = s.fetched, Date().timeIntervalSince(f) < maxAge else { return nil }
+        return s
+    }
+    static func set(_ s: FragranticaStats) {
+        var all: [String: FragranticaStats] = load(statsKey)
+        all[s.url] = s
+        if all.count > 400 {
+            all = Dictionary(uniqueKeysWithValues: all.sorted { ($0.value.fetched ?? .distantPast) > ($1.value.fetched ?? .distantPast) }.prefix(400).map { ($0.key, $0.value) })
+        }
+        store(statsKey, all)
+    }
+    static func url(for key: String) -> String? { (load(urlKey) as [String: String])[key] }
+    static func setURL(_ url: String, for key: String) {
+        var all: [String: String] = load(urlKey)
+        all[key] = url
+        store(urlKey, all)
     }
 }
 
-// MARK: - Page reader (hidden web view, so the site loads exactly as it does in a browser)
+enum FragranticaError: LocalizedError {
+    case needsVerification, notFound, timeout
+    var errorDescription: String? {
+        switch self {
+        case .needsVerification: "Fragrantica wants a quick browser check."
+        case .notFound: "This perfume wasn't found on Fragrantica."
+        case .timeout: "Fragrantica took too long to respond."
+        }
+    }
+}
+
+// MARK: - Engine: one shared web view, jobs run one at a time
 
 @MainActor
-final class FragranticaReader: NSObject, ObservableObject, WKNavigationDelegate {
-    enum Phase: Equatable { case idle, loading, done(FragranticaStats), failed }
-    @Published var phase: Phase = .idle
+final class FragranticaEngine: NSObject, ObservableObject, WKNavigationDelegate {
+    static let shared = FragranticaEngine()
+
+    /// Set when the site shows a browser check; the root view presents the web view so the user can pass it once.
+    @Published var verifying = false
 
     let webView: WKWebView
-    private var attempts = 0
-    private var key = ""
+    private var busy = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var loadContinuation: CheckedContinuation<Void, Never>?
 
-    override init() {
+    private override init() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
-        webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 800), configuration: config)
-        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+        config.suppressesIncrementalRendering = false
+        webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
+        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
         super.init()
         webView.navigationDelegate = self
     }
 
-    func load(id: String, name: String, house: String) {
-        if let cached = FragranticaCache.get(id) {
-            phase = .done(cached)
-            return
-        }
-        key = id
-        attempts = 0
-        phase = .loading
-        webView.load(URLRequest(url: Community.fragrantica(name, house)))
-        // Give up after 25 seconds.
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(25))
-            guard let self, self.phase == .loading else { return }
-            self.webView.stopLoading()
-            self.phase = .failed
+    // Serialise jobs on the single web view.
+    private func acquire() async {
+        if !busy { busy = true; return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+    private func release() {
+        if waiters.isEmpty { busy = false } else { waiters.removeFirst().resume() }
+    }
+
+    private func open(_ url: URL) async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            loadContinuation?.resume()
+            loadContinuation = c
+            webView.load(URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 20))
         }
     }
 
     nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        Task { @MainActor in self.tryExtract() }
+        Task { @MainActor in self.loadContinuation?.resume(); self.loadContinuation = nil }
     }
-
     nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        Task { @MainActor in if self.phase == .loading { self.phase = .failed } }
+        Task { @MainActor in self.loadContinuation?.resume(); self.loadContinuation = nil }
+    }
+    nonisolated func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        Task { @MainActor in self.loadContinuation?.resume(); self.loadContinuation = nil }
     }
 
-    private func tryExtract() {
-        guard phase == .loading, let url = webView.url else { return }
-        // Wait until the redirect lands on an actual perfume page.
-        guard url.host?.contains("fragrantica") == true, url.path.contains("/perfume/") else { return }
-        attempts += 1
-        webView.evaluateJavaScript(Self.extractor) { [weak self] result, _ in
-            guard let self else { return }
-            Task { @MainActor in
-                guard self.phase == .loading else { return }
-                if let json = result as? String, let data = json.data(using: .utf8),
-                   var stats = try? JSONDecoder().decode(FragranticaStats.self, from: data), stats.hasData {
-                    stats.fetched = Date()
-                    FragranticaCache.set(self.key, stats)
-                    withAnimation(Theme.spring) { self.phase = .done(stats) }
-                    self.webView.stopLoading()
-                } else if self.attempts < 6 {
-                    // Page may still be rendering (or passing a browser check); retry shortly.
-                    try? await Task.sleep(for: .seconds(2))
-                    self.tryExtract()
-                } else {
-                    self.phase = .failed
-                }
-            }
+    private func eval(_ js: String) async -> String? {
+        await withCheckedContinuation { c in
+            webView.evaluateJavaScript(js) { r, _ in c.resume(returning: r as? String) }
         }
     }
 
-    /// Reads only aggregate figures from the page.
-    static let extractor = #"""
+    private var isChallenge: Bool {
+        get async {
+            let t = await eval("document.title + '|' + (document.body ? document.body.innerText.slice(0, 300) : '')") ?? ""
+            return t.localizedCaseInsensitiveContains("just a moment") || t.localizedCaseInsensitiveContains("verify you are human")
+                || t.localizedCaseInsensitiveContains("checking your browser")
+        }
+    }
+
+    /// Polls a JS expression until it returns a non-empty string.
+    private func poll(_ js: String, seconds: Int) async throws -> String {
+        for i in 0..<(seconds * 2) {
+            if let r = await eval(js), !r.isEmpty, r != "[]", r != "null" { return r }
+            if i == 4, await isChallenge {
+                verifying = true
+                // Wait (up to 2 minutes) for the user to pass the check in the sheet.
+                for _ in 0..<240 {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    if !verifying { break }
+                    if !(await isChallenge) { verifying = false; break }
+                }
+                if await isChallenge { throw FragranticaError.needsVerification }
+            }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        throw FragranticaError.timeout
+    }
+
+    // MARK: Public API
+
+    func search(_ query: String) async throws -> [FragranticaRef] {
+        await acquire()
+        defer { release() }
+        var c = URLComponents(string: "https://www.fragrantica.com/search/")!
+        c.queryItems = [URLQueryItem(name: "query", value: query)]
+        await open(c.url!)
+        let json = try await poll(Self.searchJS, seconds: 14)
+        let urls = (try? JSONDecoder().decode([String].self, from: Data(json.utf8))) ?? []
+        var seen = Set<String>()
+        return urls.compactMap(FragranticaRef.init(url:)).filter { seen.insert($0.url).inserted }
+    }
+
+    /// Finds the best Fragrantica page for a perfume and reads its figures.
+    func stats(name: String, house: String) async throws -> FragranticaStats {
+        let key = (name + "|" + house).lowercased()
+        let url: String
+        if let known = FragranticaCache.url(for: key) {
+            url = known
+        } else {
+            let results = try await search("\(name) \(house)")
+            guard let best = Self.bestMatch(results, name: name, house: house) else { throw FragranticaError.notFound }
+            FragranticaCache.setURL(best.url, for: key)
+            url = best.url
+        }
+        return try await stats(url: url)
+    }
+
+    func stats(url: String) async throws -> FragranticaStats {
+        if let cached = FragranticaCache.stats(url) { return cached }
+        await acquire()
+        defer { release() }
+        guard let u = URL(string: url) else { throw FragranticaError.notFound }
+        await open(u)
+        let json = try await poll(Self.pageJS, seconds: 16)
+        guard var s = try? JSONDecoder().decode(FragranticaStats.self, from: Data(json.utf8)), s.hasData else {
+            throw FragranticaError.timeout
+        }
+        s.url = url
+        s.fetched = Date()
+        FragranticaCache.set(s)
+        return s
+    }
+
+    static func bestMatch(_ refs: [FragranticaRef], name: String, house: String) -> FragranticaRef? {
+        func norm(_ s: String) -> String {
+            s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .init(identifier: "en"))
+                .lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
+        }
+        let n = norm(name), h = norm(house)
+        let hWords = Set(h.split(separator: " "))
+        return refs.max { score($0) < score($1) }.flatMap { score($0) > 0 ? $0 : nil }
+
+        func score(_ r: FragranticaRef) -> Int {
+            let rn = norm(r.name), rh = norm(r.house)
+            var s = 0
+            if rn == n { s += 10 } else if rn.hasPrefix(n) || n.hasPrefix(rn) { s += 6 } else if rn.contains(n) { s += 3 }
+            if rh == h { s += 6 } else if !hWords.isDisjoint(with: Set(rh.split(separator: " "))) { s += 3 }
+            if rn.contains("extrait") != n.contains("extrait") { s -= 2 }
+            if rn.contains("intense") != n.contains("intense") { s -= 2 }
+            return s
+        }
+    }
+
+    // MARK: Page scripts
+
+    /// Collects perfume page links from the search results (only URLs; names come from the URL itself).
+    static let searchJS = #"""
     (() => {
-      const out = { url: location.href };
+      const links = [...document.querySelectorAll('a[href*="/perfume/"]')]
+        .map(a => a.href)
+        .filter(h => /\/perfume\/[^/]+\/[^/]+-\d+\.html/.test(h));
+      return links.length ? JSON.stringify([...new Set(links)].slice(0, 30)) : '';
+    })()
+    """#
+
+    /// Reads headline figures and note names from a perfume page.
+    static let pageJS = #"""
+    (() => {
+      const out = {};
+      const num = s => { const n = parseFloat(String(s || '').replace(/,/g, '')); return isNaN(n) ? undefined : n; };
       for (const s of document.querySelectorAll('script[type="application/ld+json"]')) {
         try {
           const j = JSON.parse(s.textContent);
           for (const o of (Array.isArray(j) ? j : [j])) {
-            const r = o && o.aggregateRating;
-            if (r) {
-              out.rating = parseFloat(r.ratingValue);
-              out.votes = parseInt(String(r.ratingCount || r.reviewCount || '').replace(/[^0-9]/g, '')) || undefined;
+            if (o && o.aggregateRating) {
+              out.rating = num(o.aggregateRating.ratingValue);
+              out.votes = num(o.aggregateRating.ratingCount || o.aggregateRating.reviewCount);
             }
+            if (o && o.name && !out.title) out.title = String(o.name);
           }
         } catch (e) {}
       }
-      const rv = document.querySelector('[itemprop="ratingValue"]');
-      if (out.rating === undefined && rv) out.rating = parseFloat(rv.textContent);
-      const rc = document.querySelector('[itemprop="ratingCount"]');
-      if (out.votes === undefined && rc) out.votes = parseInt(rc.textContent.replace(/[^0-9]/g, '')) || undefined;
-      if (isNaN(out.rating)) delete out.rating;
+      const q = sel => document.querySelector(sel);
+      if (out.rating === undefined && q('[itemprop="ratingValue"]')) out.rating = num(q('[itemprop="ratingValue"]').textContent);
+      if (out.votes === undefined && q('[itemprop="ratingCount"]')) out.votes = num(q('[itemprop="ratingCount"]').textContent);
+      if (!out.title && q('h1')) out.title = q('h1').textContent.trim();
+      const y = (document.title || '').match(/(19|20)\d\d/); if (y) out.year = parseInt(y[0]);
 
       out.accords = [...document.querySelectorAll('.accord-bar')].map(e => ({
         name: (e.textContent || '').trim(),
-        strength: parseFloat(String(e.style.width || '0').replace('%', '')) || 0
+        strength: num(String(e.style.width || '').replace('%', '')) || 0
       })).filter(a => a.name && a.strength > 0).slice(0, 8);
 
+      // Note pyramid: headings followed by note links.
+      const tiers = { top: /top notes/i, heart: /middle notes|heart notes/i, base: /base notes/i };
+      const heads = [...document.querySelectorAll('h4, h3, b, strong, p')];
+      for (const [k, re] of Object.entries(tiers)) {
+        const h = heads.find(e => re.test(e.textContent || '') && (e.textContent || '').length < 40);
+        if (!h) continue;
+        let el = h.nextElementSibling, names = [];
+        for (let i = 0; el && i < 3 && names.length === 0; i++, el = el.nextElementSibling) {
+          names = [...el.querySelectorAll('a')].map(a => (a.textContent || '').trim()).filter(t => t && t.length < 40);
+        }
+        if (names.length) out[k] = [...new Set(names)].slice(0, 20);
+      }
+      if (!out.top && !out.heart && !out.base) {
+        const flat = [...document.querySelectorAll('a[href*="/notes/"]')].map(a => (a.textContent || '').trim()).filter(Boolean);
+        if (flat.length) out.heart = [...new Set(flat)].slice(0, 20);
+      }
+
       const text = (document.body && document.body.innerText) || '';
-      const section = (heading) => {
-        const i = text.search(new RegExp(heading, 'i'));
-        return i < 0 ? '' : text.slice(i, i + 500);
-      };
       const grab = (heading, labels) => {
-        const sub = section(heading);
-        if (!sub) return undefined;
-        return labels.map(l => {
+        const m = text.match(new RegExp(heading + '[\\s\\S]{0,300}?' + labels[0].replace(/ /g, '\\s+') + '[\\s\\S]{0,500}', 'i'));
+        if (!m) return undefined;
+        const sub = m[0];
+        const res = labels.map(l => {
           const re = new RegExp('(?:^|\\n)\\s*' + l.replace(/ /g, '\\s+') + '\\s*[:\\n\\t ]\\s*([0-9][0-9,]*)', 'i');
-          const m = sub.match(re);
-          return { label: l, votes: m ? parseInt(m[1].replace(/,/g, '')) : null };
+          const mm = sub.match(re);
+          return { label: l, votes: mm ? parseInt(mm[1].replace(/,/g, '')) : null };
         });
+        return res.some(r => r.votes !== null) ? res : undefined;
       };
       out.longevity = grab('longevity', ['very weak', 'weak', 'moderate', 'long lasting', 'eternal']);
       out.sillage = grab('sillage', ['intimate', 'moderate', 'strong', 'enormous']);
       out.gender = grab('gender', ['female', 'more female', 'unisex', 'more male', 'male']);
       out.value = grab('price value', ['way overpriced', 'overpriced', 'ok', 'good value', 'great value']);
-      return JSON.stringify(out);
+      out.url = location.href;
+      return (out.rating !== undefined || out.accords.length) ? JSON.stringify(out) : '';
     })()
     """#
 }
 
-/// Keeps the hidden web view inside the window so it can load normally.
-private struct HiddenWebView: UIViewRepresentable {
+/// Hosts the engine's web view inside the window (invisible) so pages load and run normally.
+struct FragranticaHost: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        v.isUserInteractionEnabled = false
+        v.alpha = 0.011
+        v.clipsToBounds = true
+        let wv = FragranticaEngine.shared.webView
+        wv.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        v.addSubview(wv)
+        return v
+    }
+    func updateUIView(_ uiView: UIView, context: Context) {
+        let wv = FragranticaEngine.shared.webView
+        if wv.superview !== uiView, !FragranticaEngine.shared.verifying {
+            wv.removeFromSuperview()
+            wv.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+            uiView.addSubview(wv)
+        }
+    }
+}
+
+/// Shown when Fragrantica asks for a browser check: the user taps through it once and the cookie is kept.
+struct VerificationSheet: View {
+    @ObservedObject var engine = FragranticaEngine.shared
+    var body: some View {
+        NavigationStack {
+            VisibleWebView(webView: engine.webView)
+                .ignoresSafeArea(edges: .bottom)
+                .navigationTitle("Quick check")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Done") { engine.verifying = false }.fontWeight(.semibold)
+                    }
+                }
+                .safeAreaInset(edge: .top) {
+                    Text("Fragrantica wants to confirm you're a person. Complete the check once and Aurae will continue.")
+                        .font(Theme.label(13)).foregroundStyle(Theme.muted)
+                        .padding(.horizontal, 16).padding(.vertical, 8)
+                }
+        }
+    }
+}
+
+private struct VisibleWebView: UIViewRepresentable {
     let webView: WKWebView
     func makeUIView(context: Context) -> UIView {
-        let container = UIView(frame: .zero)
-        container.isUserInteractionEnabled = false
-        container.alpha = 0.01
-        container.clipsToBounds = true
-        webView.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
-        container.addSubview(webView)
-        return container
+        let v = UIView()
+        webView.removeFromSuperview()
+        webView.translatesAutoresizingMaskIntoConstraints = true
+        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        webView.frame = v.bounds
+        v.addSubview(webView)
+        return v
     }
     func updateUIView(_ uiView: UIView, context: Context) {}
 }
 
-// MARK: - Card
+// MARK: - Community verdict card
 
 struct FragranticaSummary: View {
-    let id: String
     let name: String
     let house: String
-    @StateObject private var reader = FragranticaReader()
+    var url: String? = nil
+    var onLoaded: ((FragranticaStats) -> Void)? = nil
+
+    enum Phase { case loading, done(FragranticaStats), failed(String) }
+    @State private var phase: Phase = .loading
     @State private var open: URL?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
+            HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Community verdict").font(Theme.display(22)).foregroundStyle(Theme.cream)
                     Text("From Fragrantica voters").font(Theme.label(13)).foregroundStyle(Theme.muted)
                 }
                 Spacer()
-                if case .done(let s) = reader.phase, let u = URL(string: s.url) {
+                if case .done(let s) = phase, let u = URL(string: s.url) {
                     Button { open = u } label: {
                         HStack(spacing: 3) {
-                            Text("Open")
+                            Text("Full page")
                             Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .bold))
                         }
                         .font(Theme.label(13, .semibold)).foregroundStyle(Theme.gold)
                     }
                 }
             }
-
-            Group {
-                switch reader.phase {
-                case .idle, .loading:
-                    shimmer
-                case .failed:
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Couldn't read the community figures right now.")
-                            .font(Theme.label(14)).foregroundStyle(Theme.muted)
-                        Button("Try again") { reader.load(id: id, name: name, house: house) }
-                            .font(Theme.label(14, .semibold)).foregroundStyle(Theme.gold)
+            switch phase {
+            case .loading:
+                SkeletonCard()
+            case .failed(let msg):
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(msg).font(Theme.label(14)).foregroundStyle(Theme.muted)
+                    HStack(spacing: 16) {
+                        Button("Try again") { Task { await load() } }
+                        Button("Open Fragrantica") { open = Community.fragrantica(name, house) }
                     }
-                    .padding(16).frame(maxWidth: .infinity, alignment: .leading).card()
-                case .done(let s):
-                    StatsCard(stats: s)
-                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    .font(Theme.label(14, .semibold)).foregroundStyle(Theme.gold)
                 }
+                .padding(16).frame(maxWidth: .infinity, alignment: .leading).card()
+            case .done(let s):
+                StatsCard(stats: s)
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
             }
         }
         .padding(.horizontal, 20)
-        .background(HiddenWebView(webView: reader.webView).frame(width: 1, height: 1))
-        .onAppear { if reader.phase == .idle { reader.load(id: id, name: name, house: house) } }
+        .task { await load() }
         .inAppBrowser($open)
     }
 
-    private var shimmer: some View {
+    private func load() async {
+        phase = .loading
+        do {
+            let s: FragranticaStats
+            if let url { s = try await FragranticaEngine.shared.stats(url: url) }
+            else { s = try await FragranticaEngine.shared.stats(name: name, house: house) }
+            withAnimation(Theme.spring) { phase = .done(s) }
+            onLoaded?(s)
+        } catch {
+            withAnimation(Theme.spring) { phase = .failed(error.localizedDescription) }
+        }
+    }
+}
+
+struct SkeletonCard: View {
+    var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 20)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
-            let phase = CGFloat((t.truncatingRemainder(dividingBy: 1.4)) / 1.4)
+            let phase = CGFloat(t.truncatingRemainder(dividingBy: 1.4) / 1.4)
             VStack(alignment: .leading, spacing: 12) {
-                ForEach(0..<4, id: \.self) { i in
+                HStack(spacing: 16) {
+                    Circle().fill(Theme.surfaceHigh).frame(width: 70, height: 70)
+                    VStack(alignment: .leading, spacing: 8) {
+                        RoundedRectangle(cornerRadius: 6).fill(Theme.surfaceHigh).frame(width: 150, height: 16)
+                        RoundedRectangle(cornerRadius: 6).fill(Theme.surfaceHigh).frame(width: 110, height: 12)
+                    }
+                }
+                ForEach(0..<3, id: \.self) { i in
                     RoundedRectangle(cornerRadius: 8).fill(Theme.surfaceHigh)
-                        .frame(height: i == 0 ? 54 : 14)
-                        .frame(maxWidth: i == 0 ? .infinity : CGFloat(220 - i * 30), alignment: .leading)
+                        .frame(width: CGFloat(260 - i * 40), height: 22)
                 }
             }
             .overlay {
                 GeometryReader { g in
-                    LinearGradient(colors: [.clear, .white.opacity(0.08), .clear], startPoint: .leading, endPoint: .trailing)
+                    LinearGradient(colors: [.clear, .white.opacity(0.07), .clear], startPoint: .leading, endPoint: .trailing)
                         .frame(width: g.size.width * 0.5)
                         .offset(x: -g.size.width * 0.5 + g.size.width * 1.5 * phase)
                 }
@@ -261,7 +485,7 @@ struct FragranticaSummary: View {
     }
 }
 
-private struct StatsCard: View {
+struct StatsCard: View {
     let stats: FragranticaStats
     @State private var shown = false
 
@@ -273,16 +497,16 @@ private struct StatsCard: View {
                         Circle().stroke(Theme.surfaceHigh, lineWidth: 8)
                         Circle()
                             .trim(from: 0, to: shown ? r / 5 : 0)
-                            .stroke(Theme.accent, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                            .stroke(AngularGradient(colors: [Theme.copper, Theme.gold, Theme.copper], center: .center), style: StrokeStyle(lineWidth: 8, lineCap: .round))
                             .rotationEffect(.degrees(-90))
                         Text(String(format: "%.2f", r))
                             .font(Theme.display(22)).foregroundStyle(Theme.cream)
                     }
                     .frame(width: 82, height: 82)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(verdict(r)).font(Theme.display(20)).foregroundStyle(Theme.cream)
+                        Text(Self.verdict(r)).font(Theme.display(20)).foregroundStyle(Theme.cream)
                         if let v = stats.votes {
-                            Text("\(v.formatted()) ratings · out of 5").font(Theme.label(13)).foregroundStyle(Theme.muted)
+                            Text("\(Int(v).formatted()) ratings · out of 5").font(Theme.label(13)).foregroundStyle(Theme.muted)
                         }
                     }
                 }
@@ -311,7 +535,7 @@ private struct StatsCard: View {
         .onAppear { withAnimation(.spring(response: 1.0, dampingFraction: 0.8).delay(0.1)) { shown = true } }
     }
 
-    private func verdict(_ r: Double) -> String {
+    static func verdict(_ r: Double) -> String {
         switch r {
         case 4.3...: "Widely loved"
         case 4.0..<4.3: "Very well liked"
@@ -363,5 +587,64 @@ private struct StatsCard: View {
         }
         .frame(height: 26)
         .animation(.spring(response: 0.8, dampingFraction: 0.75).delay(Double(index) * 0.06), value: shown)
+    }
+}
+
+// MARK: - A perfume found only on Fragrantica
+
+struct FragranticaPerfumeView: View {
+    let ref: FragranticaRef
+    @Environment(UserStore.self) private var store
+    @State private var stats: FragranticaStats?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                FlaconView(seed: ref.url.stableSeed, liquid: liquid, title: ref.name, subtitle: ref.house, interactive: true)
+                    .frame(height: 300)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 10)
+                VStack(alignment: .leading, spacing: 12) {
+                    NavigationLink(value: Route.liveHouse(ref.house)) {
+                        HStack(spacing: 4) {
+                            Text(ref.house.uppercased()).tracking(1.6)
+                            Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+                        }
+                        .font(Theme.label(13, .semibold)).foregroundStyle(Theme.gold)
+                    }
+                    Text(ref.name).font(Theme.display(36)).foregroundStyle(Theme.cream)
+                    if let y = stats?.year { Pill(text: String(y), symbol: "calendar", color: Theme.cream) }
+                    ShelfButtons(perfumeId: ref.asRemote.id)
+                    LikeRating(perfumeId: ref.asRemote.id)
+                }
+                .padding(.horizontal, 20)
+                .appearIn()
+
+                FragranticaSummary(name: ref.name, house: ref.house, url: ref.url) { s in
+                    withAnimation(Theme.spring) { stats = s }
+                }
+
+                if let s = stats, (s.top ?? []).count + (s.heart ?? []).count + (s.base ?? []).count > 0 {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("Fragrance notes").font(Theme.display(22)).foregroundStyle(Theme.cream)
+                        LivePyramid(pyramid: ScentoPerfume.Pyramid(top: s.top, heart: s.heart, base: s.base), signature: [])
+                    }
+                    .padding(.horizontal, 20)
+                    .transition(.opacity)
+                }
+
+                CommunityLinks(name: ref.name, house: ref.house)
+                TabBarSpacer()
+            }
+        }
+        .scrollIndicators(.hidden)
+        .background(AmbientBackground(colors: liquid))
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { store.register(ref.asRemote) }
+    }
+
+    private var liquid: [Color] {
+        let accs = stats?.accords?.prefix(3).map { Theme.color(forAccord: $0.name.capitalized) } ?? []
+        return accs.isEmpty ? [Theme.gold, Theme.copper] : accs
     }
 }

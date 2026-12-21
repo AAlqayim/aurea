@@ -124,6 +124,8 @@ final class UserStore {
     private(set) var reviews: [Review] = []
     private(set) var recent: [String] = []
     private(set) var remote: [String: RemoteRef] = [:]
+    private(set) var wearLog: [String: [Date]] = [:]
+    private(set) var searches: [String] = []
     var compare: [String] = []
 
     private struct Snapshot: Codable {
@@ -132,6 +134,8 @@ final class UserStore {
         var recent: [String]
         var compare: [String]
         var remote: [String: RemoteRef]?
+        var wearLog: [String: [Date]]?
+        var searches: [String]?
     }
 
     private let url: URL = {
@@ -147,11 +151,13 @@ final class UserStore {
             recent = snap.recent
             compare = snap.compare
             remote = snap.remote ?? [:]
+            wearLog = snap.wearLog ?? [:]
+            searches = snap.searches ?? []
         }
     }
 
     private func save() {
-        let snap = Snapshot(data: data, reviews: reviews, recent: recent, compare: compare, remote: remote)
+        let snap = Snapshot(data: data, reviews: reviews, recent: recent, compare: compare, remote: remote, wearLog: wearLog, searches: searches)
         if let raw = try? JSONEncoder().encode(snap) {
             try? raw.write(to: url, options: .atomic)
         }
@@ -268,6 +274,52 @@ final class UserStore {
 
     func clearCompare() {
         compare = []
+        save()
+    }
+
+    // MARK: Wear log
+
+    func woreToday(_ id: String) -> Bool {
+        wearLog[id]?.contains { Calendar.current.isDateInToday($0) } ?? false
+    }
+
+    func toggleWoreToday(_ id: String) {
+        var dates = wearLog[id] ?? []
+        if let i = dates.firstIndex(where: { Calendar.current.isDateInToday($0) }) {
+            dates.remove(at: i)
+        } else {
+            dates.append(.now)
+        }
+        wearLog[id] = dates.isEmpty ? nil : dates
+        save()
+    }
+
+    func wearCount(_ id: String) -> Int { wearLog[id]?.count ?? 0 }
+
+    /// Days in the last `days` on which anything was worn.
+    func wornDays(last days: Int) -> Set<Date> {
+        let cal = Calendar.current
+        let start = cal.date(byAdding: .day, value: -days, to: cal.startOfDay(for: .now)) ?? .now
+        return Set(wearLog.values.flatMap { $0 }.filter { $0 >= start }.map { cal.startOfDay(for: $0) })
+    }
+
+    var mostWorn: [(String, Int)] {
+        wearLog.map { ($0.key, $0.value.count) }.sorted { $0.1 > $1.1 }
+    }
+
+    // MARK: Recent searches
+
+    func remember(search q: String) {
+        let t = q.trimmingCharacters(in: .whitespaces)
+        guard t.count >= 2 else { return }
+        searches.removeAll { $0.caseInsensitiveCompare(t) == .orderedSame }
+        searches.insert(t, at: 0)
+        if searches.count > 8 { searches = Array(searches.prefix(8)) }
+        save()
+    }
+
+    func clearSearches() {
+        searches = []
         save()
     }
 

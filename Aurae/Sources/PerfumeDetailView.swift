@@ -4,8 +4,6 @@ struct PerfumeDetailView: View {
     let perfumeId: String
     @Environment(UserStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var showReview = false
-    @State private var editing: Review?
     @State private var scrollY: CGFloat = 0
     private let catalog = Catalog.shared
 
@@ -23,7 +21,7 @@ struct PerfumeDetailView: View {
             VStack(alignment: .leading, spacing: 26) {
                 hero(p, colors: colors)
                 titleBlock(p).padding(.horizontal, 20).appearIn(0.05)
-                shelfButtons(p).padding(.horizontal, 20).appearIn(0.1)
+                ShelfButtons(perfumeId: p.id).padding(.horizontal, 20).appearIn(0.1)
                 ratingCard(p).padding(.horizontal, 20).appearIn(0.14)
 
                 section("Main accords") { AccordBars(accords: p.accords) }
@@ -45,11 +43,8 @@ struct PerfumeDetailView: View {
                     }
                 }
 
-                FragranticaSummary(id: p.id, name: p.name, house: catalog.brandName(p))
+                FragranticaSummary(name: p.name, house: catalog.brandName(p))
                 CommunityLinks(name: p.name, house: catalog.brandName(p))
-                section("Your votes", subtitle: "How it performs on you") { VotesPanel(perfumeId: p.id) }
-                section("When to wear") { WearPanel(perfumeId: p.id) }
-                reviewsSection(p)
 
                 VStack(alignment: .leading, spacing: 14) {
                     SectionHeader(title: "Reminds me of", subtitle: "Similar accords and notes")
@@ -72,11 +67,6 @@ struct PerfumeDetailView: View {
         .toolbar(.hidden, for: .navigationBar)
         .overlay(alignment: .top) { topBar(p) }
         .onAppear { store.viewed(p.id) }
-        .sheet(isPresented: $showReview) {
-            ReviewComposer(perfume: p, existing: editing)
-                .presentationDetents([.large])
-                .presentationCornerRadius(32)
-        }
     }
 
     // MARK: Hero
@@ -118,9 +108,8 @@ struct PerfumeDetailView: View {
             } label: {
                 GlassIcon(symbol: store.compare.contains(p.id) ? "square.split.2x1.fill" : "square.split.2x1")
             }
-            ShareLink(item: "\(p.name) by \(catalog.brandName(p)) — \(p.summary)") {
-                GlassIcon(symbol: "square.and.arrow.up")
-            }
+            ShareCardButton(card: ShareCardView(name: p.name, house: catalog.brandName(p), liquid: Theme.gradient(for: p),
+                                                seed: p.id.stableSeed, accords: p.accords.map(\.name), rating: store.entry(p.id).rating))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -165,90 +154,8 @@ struct PerfumeDetailView: View {
         }
     }
 
-    private func shelfButtons(_ p: Perfume) -> some View {
-        HStack(spacing: 8) {
-            ForEach(Shelf.allCases) { shelf in
-                let on = store.isOn(shelf, p.id)
-                Button {
-                    withAnimation(Theme.bouncy) { store.toggle(shelf, p.id) }
-                } label: {
-                    VStack(spacing: 6) {
-                        Image(systemName: shelf.symbol)
-                            .font(.system(size: 18, weight: .semibold))
-                            .symbolEffect(.bounce, value: on)
-                        Text(shelf.short).font(Theme.label(11, .semibold))
-                    }
-                    .foregroundStyle(on ? Theme.ink : Theme.cream)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(on ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.surface))
-                    }
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.line))
-                }
-                .buttonStyle(PressableStyle(scale: 0.92))
-                .sensoryFeedback(.impact(weight: .light), trigger: on)
-            }
-        }
-    }
-
     private func ratingCard(_ p: Perfume) -> some View {
-        let r = store.entry(p.id).rating
-        return HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Your rating").font(Theme.label(13, .semibold)).foregroundStyle(Theme.muted)
-                Text(r == 0 ? "Tap to rate" : ["", "Dislike", "Meh", "OK", "Like", "Love"][r])
-                    .font(Theme.display(20)).foregroundStyle(Theme.cream)
-                    .contentTransition(.interpolate)
-            }
-            Spacer()
-            StarRating(value: r, size: 22) { v in
-                withAnimation(Theme.bouncy) { store.setRating(v, p.id) }
-            }
-        }
-        .padding(16)
-        .card()
-    }
-
-    private func reviewsSection(_ p: Perfume) -> some View {
-        let reviews = store.reviews(for: p.id)
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Reviews").font(Theme.display(22)).foregroundStyle(Theme.cream)
-                Spacer()
-                Button {
-                    editing = nil
-                    showReview = true
-                } label: {
-                    Label("Write", systemImage: "square.and.pencil")
-                        .font(Theme.label(14, .semibold))
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .foregroundStyle(Theme.ink)
-                        .background(Theme.accent, in: Capsule())
-                }
-                .buttonStyle(PressableStyle())
-            }
-            if reviews.isEmpty {
-                Text("Your thoughts stay on this phone. Write about how it smells on you, the compliments it gets, or when you reach for it.")
-                    .font(Theme.label(14)).foregroundStyle(Theme.muted)
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .card()
-            } else {
-                ForEach(reviews) { review in
-                    ReviewCard(review: review)
-                        .contextMenu {
-                            Button("Edit", systemImage: "pencil") { editing = review; showReview = true }
-                            Button("Delete", systemImage: "trash", role: .destructive) {
-                                withAnimation(Theme.spring) { store.delete(review) }
-                            }
-                        }
-                        .transition(.asymmetric(insertion: .scale(scale: 0.9).combined(with: .opacity), removal: .opacity))
-                }
-            }
-        }
-        .padding(.horizontal, 20)
+        LikeRating(perfumeId: p.id)
     }
 
     private func section<C: View>(_ title: String, subtitle: String? = nil, @ViewBuilder content: () -> C) -> some View {
@@ -324,108 +231,6 @@ struct PerfumerRow: View {
             .card(18)
         }
         .buttonStyle(PressableStyle(scale: 0.98))
-    }
-}
-
-struct VotesPanel: View {
-    let perfumeId: String
-    @Environment(UserStore.self) private var store
-    var body: some View {
-        VStack(spacing: 18) {
-            ForEach(VoteKind.allCases) { kind in
-                let chosen = store.entry(perfumeId).votes[kind]
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Label(kind.title, systemImage: kind.symbol)
-                            .font(Theme.label(14, .semibold)).foregroundStyle(Theme.cream)
-                        Spacer()
-                        if let c = chosen {
-                            Text(kind.options[c]).font(Theme.label(13, .semibold)).foregroundStyle(Theme.gold)
-                                .transition(.push(from: .bottom))
-                                .id(c)
-                        }
-                    }
-                    HStack(spacing: 5) {
-                        ForEach(kind.options.indices, id: \.self) { i in
-                            let lit = chosen.map { i <= $0 } ?? false
-                            Button {
-                                withAnimation(Theme.bouncy) { store.vote(kind, i, perfumeId) }
-                            } label: {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(lit ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.surfaceHigh))
-                                    .frame(height: 12)
-                                    .scaleEffect(y: chosen == i ? 1.5 : 1)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .sensoryFeedback(.selection, trigger: chosen)
-                    HStack {
-                        Text(kind.options.first ?? "")
-                        Spacer()
-                        Text(kind.options.last ?? "")
-                    }
-                    .font(Theme.label(10)).foregroundStyle(Theme.muted)
-                }
-            }
-        }
-        .padding(16)
-        .card()
-    }
-}
-
-struct WearPanel: View {
-    let perfumeId: String
-    @Environment(UserStore.self) private var store
-    var body: some View {
-        let chosen = store.entry(perfumeId).wear
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-            ForEach(WearTime.allCases) { t in
-                let on = chosen.contains(t)
-                Button {
-                    withAnimation(Theme.bouncy) { store.toggleWear(t, perfumeId) }
-                } label: {
-                    VStack(spacing: 6) {
-                        Image(systemName: t.symbol)
-                            .font(.system(size: 20))
-                            .symbolEffect(.bounce, value: on)
-                        Text(t.title).font(Theme.label(12, .semibold))
-                    }
-                    .foregroundStyle(on ? Theme.ink : Theme.cream)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(on ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.surface), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.line))
-                }
-                .buttonStyle(PressableStyle(scale: 0.93))
-            }
-        }
-    }
-}
-
-struct ReviewCard: View {
-    let review: Review
-    var showPerfume = false
-    @Environment(UserStore.self) private var store
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if showPerfume {
-                let d = store.displayName(review.perfumeId)
-                Text("\(d.name) · \(d.house)").font(Theme.label(12, .semibold)).foregroundStyle(Theme.gold)
-            }
-            HStack {
-                StarRating(value: review.rating, size: 12)
-                Spacer()
-                Text(review.date, style: .date).font(Theme.label(11)).foregroundStyle(Theme.muted)
-            }
-            if !review.title.isEmpty {
-                Text(review.title).font(Theme.display(17)).foregroundStyle(Theme.cream)
-            }
-            Text(review.body).font(Theme.label(14)).foregroundStyle(Theme.cream.opacity(0.85)).lineSpacing(3)
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
     }
 }
 

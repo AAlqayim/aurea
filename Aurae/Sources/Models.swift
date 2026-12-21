@@ -53,6 +53,7 @@ enum Route: Hashable {
     case family(String)
     case article(String)
     case live(RemoteRef)
+    case fragrantica(FragranticaRef)
     case liveHouse(String)
     case liveFamily(String)
     case liveNote(String)

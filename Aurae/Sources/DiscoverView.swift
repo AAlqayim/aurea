@@ -16,6 +16,8 @@ struct DiscoverView: View {
             VStack(alignment: .leading, spacing: 30) {
                 header.appearIn()
                 heroCarousel.appearIn(0.05)
+                TodaysPick()
+                ForYou()
 
                 if !store.recent.isEmpty {
                     VStack(alignment: .leading, spacing: 14) {

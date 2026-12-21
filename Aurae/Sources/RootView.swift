@@ -27,6 +27,7 @@ enum Tab: String, CaseIterable, Identifiable {
 struct RootView: View {
     @State private var tab: Tab = .discover
     @State private var paths: [Tab: NavigationPath] = [:]
+    @ObservedObject private var engine = FragranticaEngine.shared
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -48,6 +49,12 @@ struct RootView: View {
             }
         }
         .ignoresSafeArea(.keyboard)
+        .background(FragranticaHost().frame(width: 1, height: 1))
+        .sheet(isPresented: $engine.verifying) {
+            VerificationSheet()
+                .presentationDetents([.large])
+                .interactiveDismissDisabled(false)
+        }
     }
 
     private func binding(for t: Tab) -> Binding<NavigationPath> {
@@ -80,7 +87,13 @@ struct RouteDestination: View {
         case .accord(let name): AccordView(accord: name)
         case .family(let name): FamilyView(family: name)
         case .article(let id): ArticleView(articleId: id)
-        case .live(let ref): LivePerfumeView(ref: ref)
+        case .live(let ref):
+            if ref.slug.hasPrefix("frag:"), let f = FragranticaRef(url: String(ref.slug.dropFirst(5))) {
+                FragranticaPerfumeView(ref: f)
+            } else {
+                LivePerfumeView(ref: ref)
+            }
+        case .fragrantica(let ref): FragranticaPerfumeView(ref: ref)
         case .liveHouse(let name): LiveHouseView(name: name)
         case .liveFamily(let id): LiveFamilyView(familyId: id)
         case .liveNote(let name): LiveNoteView(name: name)

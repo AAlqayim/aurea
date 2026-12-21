@@ -325,3 +325,133 @@ struct GlassIcon: View {
             .overlay(Circle().strokeBorder(Theme.line))
     }
 }
+
+/// The only personal input on a perfume page: did you like it?
+struct LikeRating: View {
+    let perfumeId: String
+    @Environment(UserStore.self) private var store
+    @State private var burst = 0
+
+    private static let words = ["Tap a star", "Not for me", "Meh", "It's OK", "I like it", "I love it"]
+
+    var body: some View {
+        let r = store.entry(perfumeId).rating
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Did you like it?").font(Theme.label(13, .semibold)).foregroundStyle(Theme.muted)
+                Text(Self.words[r])
+                    .font(Theme.display(20)).foregroundStyle(Theme.cream)
+                    .contentTransition(.numericText())
+                    .id(r)
+                    .transition(.push(from: .bottom))
+            }
+            Spacer()
+            StarRating(value: r, size: 24) { v in
+                withAnimation(Theme.bouncy) { store.setRating(v, perfumeId) }
+                if store.entry(perfumeId).rating == 5 { burst += 1 }
+            }
+        }
+        .padding(16)
+        .card()
+        .overlay(alignment: .trailing) { HeartBurst(trigger: burst).padding(.trailing, 40) }
+        .animation(Theme.spring, value: r)
+    }
+}
+
+/// Small celebratory burst when something gets five stars.
+struct HeartBurst: View {
+    let trigger: Int
+    var body: some View {
+        ZStack {
+            ForEach(0..<8, id: \.self) { i in
+                Image(systemName: i.isMultiple(of: 2) ? "heart.fill" : "sparkle")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.accent)
+                    .keyframeAnimator(initialValue: BurstFrame(), trigger: trigger) { v, f in
+                        v.offset(x: f.distance * cos(Double(i) / 8 * 2 * .pi), y: f.distance * sin(Double(i) / 8 * 2 * .pi))
+                            .scaleEffect(f.scale)
+                            .opacity(f.opacity)
+                    } keyframes: { _ in
+                        KeyframeTrack(\.distance) { SpringKeyframe(44, duration: 0.6, spring: .bouncy) }
+                        KeyframeTrack(\.scale) {
+                            CubicKeyframe(1.3, duration: 0.25)
+                            CubicKeyframe(0.6, duration: 0.45)
+                        }
+                        KeyframeTrack(\.opacity) {
+                            LinearKeyframe(1, duration: 0.1)
+                            LinearKeyframe(1, duration: 0.35)
+                            LinearKeyframe(0, duration: 0.3)
+                        }
+                    }
+            }
+        }
+        .allowsHitTesting(false)
+        .sensoryFeedback(.success, trigger: trigger)
+    }
+}
+
+struct BurstFrame {
+    var distance: Double = 0
+    var scale: Double = 0.2
+    var opacity: Double = 0
+}
+
+/// Have / Had / Want / Signature, plus a "wearing today" toggle once you own it.
+struct ShelfButtons: View {
+    let perfumeId: String
+    @Environment(UserStore.self) private var store
+
+    var body: some View {
+        let owned = store.isOn(.have, perfumeId) || store.isOn(.signature, perfumeId)
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                ForEach(Shelf.allCases) { shelf in
+                    let on = store.isOn(shelf, perfumeId)
+                    Button {
+                        withAnimation(Theme.bouncy) { store.toggle(shelf, perfumeId) }
+                    } label: {
+                        VStack(spacing: 6) {
+                            Image(systemName: shelf.symbol)
+                                .font(.system(size: 18, weight: .semibold))
+                                .symbolEffect(.bounce, value: on)
+                            Text(shelf.short).font(Theme.label(11, .semibold))
+                        }
+                        .foregroundStyle(on ? Theme.ink : Theme.cream)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(on ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.surface), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.line))
+                    }
+                    .buttonStyle(PressableStyle(scale: 0.92))
+                    .sensoryFeedback(.impact(weight: .light), trigger: on)
+                }
+            }
+            if owned {
+                let worn = store.woreToday(perfumeId)
+                Button {
+                    withAnimation(Theme.bouncy) { store.toggleWoreToday(perfumeId) }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: worn ? "sparkles" : "drop")
+                            .symbolEffect(.bounce, value: worn)
+                        Text(worn ? "Wearing it today" : "I'm wearing this today")
+                        Spacer()
+                        let n = store.wearCount(perfumeId)
+                        if n > 0 {
+                            Text("Worn \(n)×").contentTransition(.numericText()).foregroundStyle(worn ? Theme.ink.opacity(0.7) : Theme.muted)
+                        }
+                    }
+                    .font(Theme.label(14, .semibold))
+                    .foregroundStyle(worn ? Theme.ink : Theme.cream)
+                    .padding(.horizontal, 16).padding(.vertical, 12)
+                    .background(worn ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.surface), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.line))
+                }
+                .buttonStyle(PressableStyle(scale: 0.97))
+                .sensoryFeedback(.success, trigger: worn)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(Theme.spring, value: owned)
+    }
+}
