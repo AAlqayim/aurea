@@ -475,6 +475,31 @@ actor CommunityService {
         return []
     }
 
+    /// Parfumo addresses follow /Perfumes/{House}/{Name}; try the likely spellings. If plain requests are
+    /// refused, the page is opened in the app's browser instead (so the check can't silently fail).
+    private func parfumoDirect(name: String, house: String) async -> String? {
+        let h = Self.underscored(house)
+        let n = Self.underscored(name)
+        var candidates = [n, n + "_Eau_de_Parfum", n + "_Eau_de_Toilette", n + "_Extrait_de_Parfum", n + "_Parfum"]
+        if let first = house.split(separator: " ").first.map(String.init), first.count > 2 {
+            candidates += [n.replacingOccurrences(of: first + "_", with: "")]
+        }
+        for (i, c) in Array(NSOrderedSet(array: candidates)).compactMap({ $0 as? String }).enumerated() {
+            let url = "https://www.parfumo.com/Perfumes/\(h)/\(c)"
+            guard let u = URL(string: url) else { continue }
+            // Only the first spelling may use the slower browser fallback.
+            guard let page = try? await withTimeout(18, { try await self.html(u, allowBrowser: i == 0) }) else { continue }
+            if Self.isParfumoPerfumePage(page, house: house) { return url }
+        }
+        return nil
+    }
+
+    static func isParfumoPerfumePage(_ html: String, house: String) -> Bool {
+        let lower = html.lowercased()
+        return lower.contains("ratings") && (lower.contains("fragrance pyramid") || lower.contains("scent") || lower.contains("longevity"))
+            && lower.contains(Normal.words(house).split(separator: " ").first.map(String.init) ?? "")
+    }
+
     /// Looks through a house's Parfumo listing (most popular first) for a perfume.
     private func parfumoFromRange(name: String, house: String) async -> String? {
         for page in 1...6 {
@@ -499,9 +524,8 @@ actor CommunityService {
             }
         }
         if cached.parfumo == nil {
-            let guess = "https://www.parfumo.com/Perfumes/\(Self.underscored(house))/\(Self.underscored(name))"
-            if let u = URL(string: guess), (try? await html(u, allowBrowser: false)) != nil {
-                cached.parfumo = guess
+            if let p = await parfumoDirect(name: name, house: house) {
+                cached.parfumo = p
             } else if let p = await parfumoFromRange(name: name, house: house) {
                 cached.parfumo = p
             }
@@ -531,10 +555,7 @@ actor CommunityService {
         )
         if let f = result.fragrantica { learn(fromFragranticaURL: f) }
         // Parfumo addresses are predictable; try the direct one if search missed it.
-        if result.parfumo == nil {
-            let guess = "https://www.parfumo.com/Perfumes/\(Self.underscored(house))/\(Self.underscored(name))"
-            if let u = URL(string: guess), (try? await html(u, allowBrowser: false)) != nil { result.parfumo = guess }
-        }
+
         let old = CommunityCache.get(key, CommunityLinksFound.self)
         result.fragrantica = result.fragrantica ?? old?.fragrantica
         result.parfumo = result.parfumo ?? old?.parfumo

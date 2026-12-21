@@ -134,7 +134,7 @@ final class CommunityModel {
     private func loadParfumo(_ url: String?) async {
         guard let url else { withAnimation(Theme.spring) { parfumo = .missing }; return }
         do {
-            let d = try await withTimeout(30) { try await CommunityService.shared.parfumo(url) }
+            let d = try await withTimeout(40) { try await CommunityService.shared.parfumo(url) }
             withAnimation(Theme.spring) { parfumo = .ready(d) }
         } catch {
             withAnimation(Theme.spring) { parfumo = .failed(error.localizedDescription) }
