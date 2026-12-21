@@ -235,6 +235,7 @@ actor CommunityService {
                 result.append(p)
             }
         }
+        for p in result { if let f = p.fragrantica { learn(fromFragranticaURL: f) } }
         // Remember each perfume's pages so its detail view doesn't need to search again.
         for p in result where p.fragrantica != nil || p.parfumo != nil {
             let k = "links|" + Normal.key(p.name, p.house)
@@ -382,10 +383,100 @@ actor CommunityService {
         return []
     }
 
+    // MARK: Brand indexes (deterministic lookup, no search engine needed)
+
+    /// Fragrantica designer slugs learned from any perfume URL seen, keyed by the house's words.
+    private var learnedSlugs: [String: String] = CommunityCache.get("designer-slugs", [String: String].self) ?? [:]
+
+    func learn(fromFragranticaURL u: String) {
+        guard let url = URL(string: u) else { return }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        guard parts.count >= 3, parts[0] == "perfume" else { return }
+        let slug = parts[1]
+        let key = Normal.words(Normal.pretty(slug, sep: "-"))
+        if learnedSlugs[key] != slug {
+            learnedSlugs[key] = slug
+            CommunityCache.set("designer-slugs", learnedSlugs)
+        }
+    }
+
+    private func designerSlugs(for house: String) -> [String] {
+        let words = Normal.words(house)
+        let dashed = house.folding(options: .diacriticInsensitive, locale: .init(identifier: "en"))
+            .replacingOccurrences(of: "&", with: "")
+            .replacingOccurrences(of: "'", with: "-")
+            .split(whereSeparator: { $0 == " " || $0 == "." })
+            .joined(separator: "-")
+        var out: [String] = []
+        // Learned slugs first: exact house, then a longer Fragrantica name that contains it ("Lattafa" -> "Lattafa-Perfumes").
+        if let s = learnedSlugs[words] { out.append(s) }
+        let hw = Set(words.split(separator: " "))
+        for (k, s) in learnedSlugs where !out.contains(s) && hw.isSubset(of: Set(k.split(separator: " "))) { out.append(s) }
+        for v in [dashed, dashed + "-Perfumes", dashed + "-Parfums", dashed + "-Paris", "Parfums-" + dashed, dashed + "-Fragrances"]
+            where !out.contains(v) { out.append(v) }
+        return out
+    }
+
+    /// Every perfume Fragrantica lists for a house (one page per brand, cached for a week).
+    func fragranticaIndex(house: String) async -> [WebPerfume] {
+        let key = "fidx|" + Normal.words(house)
+        if let c = CommunityCache.get(key, [WebPerfume].self), !c.isEmpty { return c }
+        for slug in designerSlugs(for: house) {
+            guard let u = URL(string: "https://www.fragrantica.com/designers/\(slug).html"),
+                  let page = try? await html(u) else { continue }
+            var seen = Set<String>()
+            var list: [WebPerfume] = []
+            for m in page.matches(of: /(?:https?:\/\/www\.fragrantica\.com)?\/perfume\/[A-Za-z0-9_\-%.]+\/[A-Za-z0-9_\-%.]+-\d+\.html/) {
+                var u = String(m.0)
+                if u.hasPrefix("/") { u = "https://www.fragrantica.com" + u }
+                if seen.insert(u).inserted, let p = WebPerfume(fragranticaURL: u) { list.append(p) }
+            }
+            if list.count >= 2 {
+                learn(fromFragranticaURL: list[0].fragrantica ?? "")
+                CommunityCache.set(key, list)
+                return list
+            }
+        }
+        return []
+    }
+
+    /// Looks through a house's Parfumo listing (most popular first) for a perfume.
+    private func parfumoFromRange(name: String, house: String) async -> String? {
+        for page in 1...6 {
+            guard let r = try? await range(house: house, page: page) else { return nil }
+            if let hit = r.perfumes.first(where: { Normal.match($0.name, house, want: name, house) >= 10 }) { return hit.parfumo }
+            if r.perfumes.count < 20 { return nil }
+        }
+        return nil
+    }
+
     /// Finds the two site pages for a known perfume.
     func links(name: String, house: String) async -> CommunityLinksFound {
         let key = "links|" + Normal.key(name, house)
         if let c = CommunityCache.get(key, CommunityLinksFound.self), c.fragrantica != nil, c.parfumo != nil { return c }
+        var cached = CommunityCache.get(key, CommunityLinksFound.self) ?? CommunityLinksFound()
+
+        // 1. Brand pages: direct, complete, no search engine.
+        if cached.fragrantica == nil {
+            let index = await fragranticaIndex(house: house)
+            if let best = index.map({ ($0, Normal.match($0.name, house, want: name, house)) }).filter({ $0.1 >= 10 }).max(by: { $0.1 < $1.1 })?.0 {
+                cached.fragrantica = best.fragrantica
+            }
+        }
+        if cached.parfumo == nil {
+            let guess = "https://www.parfumo.com/Perfumes/\(Self.underscored(house))/\(Self.underscored(name))"
+            if let u = URL(string: guess), (try? await html(u, allowBrowser: false)) != nil {
+                cached.parfumo = guess
+            } else if let p = await parfumoFromRange(name: name, house: house) {
+                cached.parfumo = p
+            }
+        }
+        if cached.fragrantica != nil && cached.parfumo != nil {
+            CommunityCache.set(key, cached)
+            return cached
+        }
+
+        // 2. Search engines for whatever is still missing.
         var hits = await webSearch("\(name) \(house)")
         if !hits.contains(where: { $0.fragrantica != nil && Normal.match($0.name, $0.house, want: name, house) >= 9 }) {
             hits += await fallbackEngines("\(name) \(house) site:fragrantica.com/perfume")
@@ -400,9 +491,10 @@ actor CommunityService {
                 .max { $0.1 < $1.1 }?.0
         }
         var result = CommunityLinksFound(
-            fragrantica: best(hits.filter { $0.fragrantica != nil })?.fragrantica,
-            parfumo: best(hits.filter { $0.parfumo != nil })?.parfumo
+            fragrantica: cached.fragrantica ?? best(hits.filter { $0.fragrantica != nil })?.fragrantica,
+            parfumo: cached.parfumo ?? best(hits.filter { $0.parfumo != nil })?.parfumo
         )
+        if let f = result.fragrantica { learn(fromFragranticaURL: f) }
         // Parfumo addresses are predictable; try the direct one if search missed it.
         if result.parfumo == nil {
             let guess = "https://www.parfumo.com/Perfumes/\(Self.underscored(house))/\(Self.underscored(name))"
