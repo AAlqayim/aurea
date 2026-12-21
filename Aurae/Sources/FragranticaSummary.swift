@@ -420,7 +420,7 @@ struct PhotoViewer: View {
     var body: some View {
         ZStack {
             Color(white: 0.96).ignoresSafeArea()
-                .opacity(1 - min(0.6, abs(drag.height) / 400))
+                .opacity(1 - min(0.6, Double(abs(drag.height)) / 400.0))
             AsyncImage(url: url) { phase in
                 if let img = phase.image {
                     img.resizable().scaledToFit()
