@@ -26,6 +26,7 @@ struct FragranticaData: Codable, Hashable {
     var gender: [Vote] = []
     var value: [Vote] = []
     var alsoLike: [WebPerfume] = []
+    var name: String?
     var longevitySummary: String?
     var sillageSummary: String?
     var shareImage: String?
@@ -45,6 +46,7 @@ struct ParfumoData: Codable, Hashable {
         let votes: Int?
     }
     var url: String
+    var name: String?
     var scores: [Score] = []
     var ranking: String?
     var accords: [String] = []
@@ -111,8 +113,29 @@ struct WebPerfume: Codable, Hashable, Identifiable {
 }
 
 enum Normal {
-    static func pretty(_ s: String, sep: Character) -> String {
-        (s.removingPercentEncoding ?? s).split(separator: sep).joined(separator: " ")
+    static func pretty(_ s: String, sep: Character) -> String { title(s) }
+
+    private static let small: Set<String> = ["of", "a", "an", "the", "and", "de", "du", "des", "la", "le", "les", "by", "for",
+                                             "in", "on", "et", "d", "l", "di", "del", "da", "von", "van", "to", "with", "pour"]
+    private static let upper: Set<String> = ["edp", "edt", "edc", "ii", "iii", "iv", "vi", "vii", "viii", "ix", "xi", "xx", "usa", "uk", "nyc", "cdg", "vs", "bdk", "ysl", "j'adore"]
+
+    /// Turns an address slug ("portrait-of-a-lady-eau-de-parfum") into a readable name ("Portrait of a Lady Eau de Parfum").
+    /// Names that already have capitals are left as they are.
+    static func title(_ raw: String) -> String {
+        let s = (raw.removingPercentEncoding ?? raw)
+            .replacingOccurrences(of: "_", with: " ")
+            .replacingOccurrences(of: "-", with: " ")
+            .split(separator: " ").joined(separator: " ")
+        guard s == s.lowercased() else { return s }       // already properly cased
+        let words = s.split(separator: " ").map(String.init)
+        return words.enumerated().map { i, w in
+            if upper.contains(w) { return w.uppercased() }
+            if i > 0, small.contains(w) { return w }
+            if w.count > 1, w.dropFirst().first == "'" {   // l'homme, d'or
+                return String(w.prefix(2)).uppercased() + w.dropFirst(2).prefix(1).uppercased() + w.dropFirst(3)
+            }
+            return w.prefix(1).uppercased() + w.dropFirst()
+        }.joined(separator: " ")
     }
     static func words(_ s: String) -> String {
         s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .init(identifier: "en"))
@@ -226,7 +249,7 @@ actor CommunityService {
 
     /// Finds Fragrantica and Parfumo perfume pages for a free-text query.
     func webSearch(_ query: String, page: Int = 0) async -> [WebPerfume] {
-        let cacheKey = "web|\(Normal.words(query))|\(page)"
+        let cacheKey = "web2|\(Normal.words(query))|\(page)"
         if let c = CommunityCache.get(cacheKey, [WebPerfume].self), !c.isEmpty { return c }
         var result = await searchEngines(query, page: page)
         // Fragrantica's own search, when the engines found little.
@@ -345,7 +368,7 @@ actor CommunityService {
     }
 
     func range(house: String, page: Int) async throws -> RangePage {
-        let key = "range|\(Normal.words(house))|\(page)"
+        let key = "range2|\(Normal.words(house))|\(page)"
         if let c = CommunityCache.get(key, RangePage.self), !c.perfumes.isEmpty { return c }
         let slug = Self.underscored(house)
         guard let u = URL(string: "https://www.parfumo.com/Perfumes/\(slug)?current_page=\(page)&v=list&o=nr_desc") else {
@@ -360,7 +383,7 @@ actor CommunityService {
 
     /// gender: Women | Men | Unisex; period: "" (all time), "month", "week" or a year.
     func top(gender: String, period: String) async throws -> [TopEntry] {
-        let key = "top|\(gender)|\(period)"
+        let key = "top2|\(gender)|\(period)"
         if let c = CommunityCache.get(key, [TopEntry].self), !c.isEmpty { return c }
         let path = "https://www.parfumo.com/Perfumes/Tops/\(gender)" + (period.isEmpty ? "" : "/\(period)")
         guard let u = URL(string: path) else { throw CommunityError.notFound }
@@ -419,17 +442,29 @@ actor CommunityService {
 
     /// Every perfume Fragrantica lists for a house (one page per brand, cached for a week).
     func fragranticaIndex(house: String) async -> [WebPerfume] {
-        let key = "fidx|" + Normal.words(house)
+        let key = "fidx2|" + Normal.words(house)
         if let c = CommunityCache.get(key, [WebPerfume].self), !c.isEmpty { return c }
         for slug in designerSlugs(for: house) {
             guard let u = URL(string: "https://www.fragrantica.com/designers/\(slug).html"),
                   let page = try? await html(u) else { continue }
             var seen = Set<String>()
             var list: [WebPerfume] = []
+            var labels: [String: String] = [:]
+            for m in page.matches(of: /href="((?:https?:\/\/www\.fragrantica\.com)?\/perfume\/[A-Za-z0-9_\-%.]+\/[A-Za-z0-9_\-%.]+-\d+\.html)"[^>]*>([\s\S]{0,200}?)<\/a>/) {
+                var u = String(m.1)
+                if u.hasPrefix("/") { u = "https://www.fragrantica.com" + u }
+                let label = Parse.decodeEntities(String(m.2).replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                if !label.isEmpty, label.count < 80, labels[u] == nil { labels[u] = label }
+            }
             for m in page.matches(of: /(?:https?:\/\/www\.fragrantica\.com)?\/perfume\/[A-Za-z0-9_\-%.]+\/[A-Za-z0-9_\-%.]+-\d+\.html/) {
                 var u = String(m.0)
                 if u.hasPrefix("/") { u = "https://www.fragrantica.com" + u }
-                if seen.insert(u).inserted, let p = WebPerfume(fragranticaURL: u) { list.append(p) }
+                if seen.insert(u).inserted, var p = WebPerfume(fragranticaURL: u) {
+                    if let l = labels[u] { p.name = l }
+                    list.append(p)
+                }
             }
             if list.count >= 2 {
                 learn(fromFragranticaURL: list[0].fragrantica ?? "")
@@ -526,7 +561,7 @@ actor CommunityService {
     // MARK: Page readers
 
     func fragrantica(_ url: String) async throws -> FragranticaData {
-        if let c = CommunityCache.get("f|" + url, FragranticaData.self) { return c }
+        if let c = CommunityCache.get("f|" + url, FragranticaData.self), c.name != nil { return c }
         guard let u = URL(string: url) else { throw CommunityError.notFound }
         let html = try await html(u)
         let d = Parse.fragrantica(html, url: url)
@@ -536,7 +571,7 @@ actor CommunityService {
     }
 
     func parfumo(_ url: String) async throws -> ParfumoData {
-        if let c = CommunityCache.get("p|" + url, ParfumoData.self) { return c }
+        if let c = CommunityCache.get("p|" + url, ParfumoData.self), c.name != nil { return c }
         guard let u = URL(string: url) else { throw CommunityError.notFound }
         let html = try await html(u)
         let d = Parse.parfumo(html, url: url)
@@ -596,6 +631,22 @@ enum Parse {
         d.base = notes(html, from: "Base Notes", to: ["Vote for Ingredients", "Rating", "Performance", "Perfume Rating"])
         if d.top.isEmpty && d.heart.isEmpty && d.base.isEmpty {
             d.heart = Array(noteLinks(html).prefix(20))
+        }
+        // Proper name from the heading: "Portrait of a Lady Frederic Malle for women" -> "Portrait of a Lady".
+        if let h = html.firstMatch(of: /<h1[^>]*>([\s\S]{1,300}?)<\/h1>/) {
+            var t = decodeEntities(String(h.1).replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression))
+                .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+            for suffix in [" for women and men", " for women", " for men"] where t.hasSuffix(suffix) { t = String(t.dropLast(suffix.count)) }
+            if let w = WebPerfume(fragranticaURL: url) {
+                let house = w.house
+                if let r = t.range(of: house, options: [.caseInsensitive, .backwards]), r.upperBound == t.endIndex {
+                    t = String(t[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
+                } else if let first = house.split(separator: " ").first, let r = t.range(of: " " + first, options: [.caseInsensitive, .backwards]) {
+                    t = String(t[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
+                }
+            }
+            if !t.isEmpty, t.count < 80 { d.name = t }
         }
         if let t = html.firstMatch(of: /<title>([^<]+)<\/title>/) {
             let title = decodeEntities(String(t.1))
@@ -705,6 +756,11 @@ enum Parse {
             }
         }
         if let m = plain.firstMatch(of: /Ranked\s+#?(\d+)\s+in\s+([^\n]{3,40})/) { d.ranking = "#\(m.1) in \(m.2)" }
+        if let h = html.firstMatch(of: /<h1[^>]*>([\s\S]{1,300}?)<\/h1>/) {
+            let t = decodeEntities(String(h.1).replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression))
+                .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+            if !t.isEmpty, t.count < 80 { d.name = t }
+        }
         if let m = html.firstMatch(of: /Release_Years\/(\d{4})/) { d.year = Int(m.1) }
         func lines(after heading: String, until stops: [String], max: Int) -> [String] {
             guard let r = plain.range(of: heading) else { return [] }

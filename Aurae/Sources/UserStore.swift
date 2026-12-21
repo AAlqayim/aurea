@@ -150,7 +150,12 @@ final class UserStore {
             reviews = snap.reviews
             recent = snap.recent
             compare = snap.compare
-            remote = snap.remote ?? [:]
+            remote = (snap.remote ?? [:]).mapValues { r in
+                var r = r
+                r.name = Normal.title(r.name)
+                r.house = Normal.title(r.house)
+                return r
+            }
             wearLog = snap.wearLog ?? [:]
             searches = snap.searches ?? []
         }
@@ -183,6 +188,13 @@ final class UserStore {
     }
 
     /// Remember a live perfume so shelves and reviews can show it later.
+    func rename(_ id: String, to name: String) {
+        guard var r = remote[id], r.name != name else { return }
+        r.name = name
+        remote[id] = r
+        save()
+    }
+
     func register(_ ref: RemoteRef) {
         if remote[ref.id] != ref {
             remote[ref.id] = ref

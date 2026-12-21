@@ -62,6 +62,13 @@ final class CommunityModel {
             return
         }
     }
+    /// The perfume's proper name as the sites write it, once a page has loaded.
+    var properName: String? {
+        if case .ready(let f) = fragrantica, let n = f.name { return n }
+        if case .ready(let p) = parfumo, let n = p.name { return n }
+        return nil
+    }
+
     var accordNames: [String] {
         if case .ready(let f) = fragrantica, !f.accords.isEmpty { return f.accords.map(\.name) }
         if case .ready(let p) = parfumo { return p.accords }
@@ -591,6 +598,8 @@ struct WebPerfumeView: View {
     @Environment(UserStore.self) private var store
     @State private var model = CommunityModel()
 
+    private var displayName: String { model.properName ?? Normal.title(perfume.name) }
+
     private var liquid: [Color] {
         if let p = model.palette { return p.liquid }
         let a = model.accordNames.prefix(3).map { Theme.color(forAccord: $0.capitalized) }
@@ -600,7 +609,7 @@ struct WebPerfumeView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 32) {
-                FlaconView(seed: perfume.id.stableSeed, liquid: liquid, title: perfume.name, subtitle: perfume.house,
+                FlaconView(seed: perfume.id.stableSeed, liquid: liquid, title: displayName, subtitle: perfume.house,
                            interactive: true, cap: model.palette?.cap)
                     .frame(height: 300)
                     .frame(maxWidth: .infinity)
@@ -615,7 +624,9 @@ struct WebPerfumeView: View {
                         }
                         .foregroundStyle(Theme.gold)
                     }
-                    Text(perfume.name).font(Theme.display(38)).foregroundStyle(Theme.cream)
+                    Text(displayName).font(Theme.display(38)).foregroundStyle(Theme.cream)
+                        .contentTransition(.opacity)
+                        .animation(.smooth, value: displayName)
                     if let y = model.year {
                         Text(String(y)).font(Theme.label(14)).foregroundStyle(Theme.muted).transition(.opacity)
                     }
@@ -646,6 +657,7 @@ struct WebPerfumeView: View {
             store.viewed(perfume.asRemote.id)
             await model.load(name: perfume.name, house: perfume.house,
                              known: CommunityLinksFound(fragrantica: perfume.fragrantica, parfumo: perfume.parfumo))
+            if let n = model.properName { store.rename(perfume.asRemote.id, to: n) }
         }
     }
 }
