@@ -71,6 +71,7 @@ struct WebPerfume: Codable, Hashable, Identifiable {
     var house: String
     var fragrantica: String?
     var parfumo: String?
+    var gender: String?
     var id: String { Normal.key(name, house) }
 
     var fragranticaID: String? {
@@ -223,11 +224,14 @@ actor CommunityService {
     // MARK: Search engines → perfume page links
 
     /// Finds Fragrantica and Parfumo perfume pages for a free-text query.
-    func webSearch(_ query: String) async -> [WebPerfume] {
-        async let ddg = engineLinks("https://html.duckduckgo.com/html/?q=", query)
-        async let bing = engineLinks("https://www.bing.com/search?setlang=en&q=", query)
-        var all = await ddg
-        if all.count < 4 { all += await bing }
+    func webSearch(_ query: String, page: Int = 0) async -> [WebPerfume] {
+        let ddgOffset = page == 0 ? "" : "&s=\(page * 30)&dc=\(page * 30 + 1)"
+        let bingOffset = page == 0 ? "" : "&first=\(page * 10 + 1)"
+        // Separate queries per site return far more perfumes than one combined query.
+        async let a = engineLinks("https://html.duckduckgo.com/html/?q=", "\(query) site:fragrantica.com/perfume", suffix: ddgOffset)
+        async let b = engineLinks("https://html.duckduckgo.com/html/?q=", "\(query) site:parfumo.com/Perfumes", suffix: ddgOffset)
+        async let c = engineLinks("https://www.bing.com/search?setlang=en&count=30&q=", "\(query) perfume (site:fragrantica.com OR site:parfumo.com)", suffix: bingOffset)
+        let all = await a + b + c
         // Merge Fragrantica + Parfumo entries for the same perfume.
         var out: [String: WebPerfume] = [:]
         var order: [String] = []
@@ -235,6 +239,7 @@ actor CommunityService {
             if var existing = out[p.id] {
                 existing.fragrantica = existing.fragrantica ?? p.fragrantica
                 existing.parfumo = existing.parfumo ?? p.parfumo
+                existing.gender = existing.gender ?? p.gender
                 out[p.id] = existing
             } else {
                 out[p.id] = p
@@ -244,24 +249,65 @@ actor CommunityService {
         return order.compactMap { out[$0] }
     }
 
-    private func engineLinks(_ base: String, _ query: String) async -> [WebPerfume] {
-        let q = "\(query) perfume (site:fragrantica.com/perfume OR site:parfumo.com/Perfumes)"
+    private func engineLinks(_ base: String, _ q: String, suffix: String) async -> [WebPerfume] {
         guard let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: base + enc),
+              let url = URL(string: base + enc + suffix),
               let html = try? await html(url, allowBrowser: false) else { return [] }
         let decoded = (html.removingPercentEncoding ?? html) + html
         var found: [WebPerfume] = []
         var seen = Set<String>()
+        func gender(near r: Range<String.Index>) -> String? {
+            let end = decoded.index(r.upperBound, offsetBy: min(400, decoded.distance(from: r.upperBound, to: decoded.endIndex)))
+            let start = decoded.index(r.lowerBound, offsetBy: -min(300, decoded.distance(from: decoded.startIndex, to: r.lowerBound)))
+            let around = decoded[start..<end].lowercased()
+            if around.contains("for women and men") || around.contains("unisex") { return "Unisex" }
+            if around.contains("for women") || around.contains("women's") { return "Feminine" }
+            if around.contains("for men") || around.contains("men's") { return "Masculine" }
+            return nil
+        }
         for m in decoded.matches(of: /https?:\/\/www\.fragrantica\.com\/perfume\/[A-Za-z0-9_\-%.]+\/[A-Za-z0-9_\-%.]+-\d+\.html/) {
             let u = String(m.0)
-            if seen.insert(u).inserted, let p = WebPerfume(fragranticaURL: u) { found.append(p) }
+            if seen.insert(u).inserted, var p = WebPerfume(fragranticaURL: u) {
+                p.gender = gender(near: m.range)
+                found.append(p)
+            }
         }
         for m in decoded.matches(of: /https?:\/\/www\.parfumo\.com\/Perfumes\/[A-Za-z0-9_\-%.]+\/[A-Za-z0-9_\-%.]+/) {
             var u = String(m.0)
             while u.hasSuffix(".") { u.removeLast() }
-            if seen.insert(u).inserted, let p = WebPerfume(parfumoURL: u) { found.append(p) }
+            if ["Tops", "Flops", "Trends", "New"].contains(where: { u.contains("/Perfumes/\($0)/") }) { continue }
+            if seen.insert(u).inserted, var p = WebPerfume(parfumoURL: u) {
+                p.gender = gender(near: m.range)
+                found.append(p)
+            }
         }
         return found
+    }
+
+    // MARK: Global charts (Parfumo top lists)
+
+    struct TopEntry: Codable, Hashable, Identifiable {
+        let rank: Int
+        let name: String
+        let house: String
+        let score: Double
+        let votes: Int
+        let url: String?
+        var id: Int { rank }
+        var asWeb: WebPerfume { WebPerfume(name: name, house: house, parfumo: url) }
+    }
+
+    /// gender: Women | Men | Unisex; period: "" (all time), "month", "week" or a year.
+    func top(gender: String, period: String) async throws -> [TopEntry] {
+        let key = "top|\(gender)|\(period)"
+        if let c = CommunityCache.get(key, [TopEntry].self), !c.isEmpty { return c }
+        let path = "https://www.parfumo.com/Perfumes/Tops/\(gender)" + (period.isEmpty ? "" : "/\(period)")
+        guard let u = URL(string: path) else { throw CommunityError.notFound }
+        let html = try await html(u)
+        let list = Parse.top(html)
+        guard !list.isEmpty else { throw CommunityError.unreadable }
+        CommunityCache.set(key, list)
+        return list
     }
 
     /// Finds the two site pages for a known perfume.
@@ -397,6 +443,37 @@ enum Parse {
         let rest = html[start.upperBound...]
         let end = to.compactMap { rest.range(of: $0)?.lowerBound }.min() ?? rest.index(rest.startIndex, offsetBy: min(6000, rest.count))
         return Array(noteLinks(rest[..<end]).prefix(20))
+    }
+
+    /// Parfumo chart: rank, name, optional concentration, "-", house, score, votes.
+    static func top(_ html: String) -> [CommunityService.TopEntry] {
+        var links: [String] = []
+        for m in html.matches(of: /href="(https:\/\/www\.parfumo\.com\/Perfumes\/[^"\/]+\/[^"\/?#]+)"/) {
+            let u = String(m.1)
+            if ["/Tops/", "/Flops/", "/Trends/"].contains(where: u.contains) { continue }
+            if !links.contains(u) { links.append(u) }
+        }
+        let lines = text(html).components(separatedBy: "\n")
+        var out: [CommunityService.TopEntry] = []
+        var i = 0
+        var expected = 1
+        while i < lines.count && expected <= 100 {
+            guard lines[i] == String(expected) else { i += 1; continue }
+            // Look ahead a few lines for: name ... "-" house score votes
+            let window = Array(lines[(i + 1)..<min(lines.count, i + 9)])
+            if let dash = window.firstIndex(of: "-"), dash >= 1, dash + 3 < window.count,
+               let score = Double(window[dash + 2]), let votes = Int(window[dash + 3].replacingOccurrences(of: ",", with: "")) {
+                let name = window[0]
+                let house = window[dash + 1]
+                let link = links.first { $0.contains("/" + CommunityService.underscored(name)) }
+                out.append(.init(rank: expected, name: name, house: house, score: score, votes: votes, url: link))
+                expected += 1
+                i += dash + 4
+            } else {
+                i += 1
+            }
+        }
+        return out
     }
 
     static func parfumo(_ html: String, url: String) -> ParfumoData {

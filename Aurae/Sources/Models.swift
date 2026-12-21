@@ -54,6 +54,8 @@ enum Route: Hashable {
     case article(String)
     case live(RemoteRef)
     case web(WebPerfume)
+    case top
+    case similar(String, String)
     case liveHouse(String)
     case liveFamily(String)
     case liveNote(String)

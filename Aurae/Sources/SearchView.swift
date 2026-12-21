@@ -24,6 +24,10 @@ struct SearchHit: Identifiable, Hashable {
         return .web(web ?? WebPerfume(name: name, house: house))
     }
 
+    var gender: String? {
+        local?.gender ?? web?.gender
+    }
+
     var liquid: [Color] {
         if let local { return Theme.gradient(for: local) }
         if let f = scento?.family { return [Theme.color(forScentoFamily: f), Theme.copper] }
@@ -39,11 +43,32 @@ final class SearchModel {
     var notes: [String] = []
     var webLoading = false
     var scentoLoading = false
+    var gender: String? = nil
+    var canLoadMore = false
     private var current = ""
+    private var page = 0
+
+    var visible: [SearchHit] {
+        guard let gender else { return hits }
+        // Unknown gender stays visible so nothing is hidden by mistake.
+        return hits.filter { $0.gender == nil || $0.gender == gender }
+    }
+
+    func loadMore() async {
+        guard !current.isEmpty, !webLoading else { return }
+        page += 1
+        webLoading = true
+        let w = await CommunityService.shared.webSearch(current, page: page)
+        webLoading = false
+        canLoadMore = !w.isEmpty && page < 4
+        merge(local: [], scento: [], web: w, query: current, reset: false)
+    }
 
     func run(_ raw: String) async {
         let q = raw.trimmingCharacters(in: .whitespaces)
         current = q
+        page = 0
+        canLoadMore = false
         guard q.count >= 2 else {
             withAnimation(.smooth) { hits = []; houses = []; notes = [] }
             return
@@ -66,6 +91,7 @@ final class SearchModel {
         let w = await web
         guard !Task.isCancelled, current == q else { return }
         webLoading = false
+        canLoadMore = !w.isEmpty
         merge(local: [], scento: [], web: w, query: q, reset: false)
     }
 
@@ -104,6 +130,7 @@ final class SearchModel {
                 var merged = h.web ?? w
                 merged.fragrantica = merged.fragrantica ?? w.fragrantica
                 merged.parfumo = merged.parfumo ?? w.parfumo
+                merged.gender = merged.gender ?? w.gender
                 h.web = merged
             }
         }
@@ -114,7 +141,7 @@ final class SearchModel {
         let q = Normal.words(query)
         let ranked = byKey.values.sorted { a, b in rank(a, q) > rank(b, q) }
         withAnimation(.smooth(duration: 0.35)) {
-            hits = Array(ranked.prefix(40))
+            hits = Array(ranked.prefix(120))
             houses = Array(newHouses.prefix(8))
             notes = Array(newNotes.prefix(8))
         }
@@ -141,6 +168,8 @@ struct SearchView: View {
     @State private var query = ""
     @State private var model = SearchModel()
     @State private var showNoteFinder = false
+    @State private var showSimilarPicker = false
+    @State private var path: Route?
     @Environment(UserStore.self) private var store
     @FocusState private var focused: Bool
 
@@ -166,6 +195,14 @@ struct SearchView: View {
         .sheet(isPresented: $showNoteFinder) {
             NoteFinderSheet().presentationCornerRadius(28)
         }
+        .sheet(isPresented: $showSimilarPicker) {
+            SimilarPicker { hit in
+                showSimilarPicker = false
+                path = .similar(hit.name, hit.house)
+            }
+            .presentationCornerRadius(28)
+        }
+        .navigationDestination(item: $path) { RouteDestination(route: $0) }
     }
 
     private var searchBar: some View {
@@ -226,6 +263,18 @@ struct SearchView: View {
                 .padding(.horizontal, 20)
             }
 
+            VStack(spacing: 10) {
+                NavigationLink(value: Route.top) {
+                    EntryRow(symbol: "chart.bar", title: "Top charts", caption: "The world's highest-rated, by gender and year")
+                }
+                .buttonStyle(PressableStyle(scale: 0.98))
+                Button { showSimilarPicker = true } label: {
+                    EntryRow(symbol: "arrow.triangle.branch", title: "Similar to…", caption: "Pick a perfume, find ones like it")
+                }
+                .buttonStyle(PressableStyle(scale: 0.98))
+            }
+            .padding(.horizontal, 20)
+
             Button { showNoteFinder = true } label: {
                 HStack(spacing: 14) {
                     Image(systemName: "line.3.horizontal.decrease")
@@ -281,6 +330,8 @@ struct SearchView: View {
                 .transition(.opacity)
             }
 
+            GenderFilter(selection: $model.gender).padding(.horizontal, 20)
+
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     Text("PERFUMES").font(Theme.eyebrow).tracking(1.8).foregroundStyle(Theme.muted)
@@ -292,14 +343,25 @@ struct SearchView: View {
                 .padding(.bottom, 8)
 
                 LazyVStack(spacing: 0) {
-                    ForEach(model.hits) { hit in
+                    ForEach(model.visible) { hit in
                         NavigationLink(value: hit.route) { HitRow(hit: hit) }
                             .buttonStyle(PressableStyle(scale: 0.985))
                             .simultaneousGesture(TapGesture().onEnded { store.remember(search: query) })
                             .transition(.opacity.combined(with: .offset(y: 6)))
                     }
                 }
-                if model.hits.isEmpty && !model.webLoading && !model.scentoLoading {
+                if model.canLoadMore && !model.visible.isEmpty {
+                    Button { Task { await model.loadMore() } } label: {
+                        HStack(spacing: 8) {
+                            if model.webLoading { ProgressView().controlSize(.small).tint(Theme.muted) }
+                            Text(model.webLoading ? "Searching further…" : "Show more results")
+                        }
+                        .font(Theme.label(14)).foregroundStyle(Theme.gold)
+                        .frame(maxWidth: .infinity).padding(.vertical, 16)
+                    }
+                    .disabled(model.webLoading)
+                }
+                if model.visible.isEmpty && !model.webLoading && !model.scentoLoading {
                     Text("No perfumes found. Try the house name or a shorter search.")
                         .font(Theme.label(14)).foregroundStyle(Theme.muted)
                         .padding(20)
@@ -311,7 +373,7 @@ struct SearchView: View {
 
     private var statusText: String {
         if model.scentoLoading || model.webLoading { return "Searching Scento, Fragrantica and Parfumo…" }
-        return "\(model.hits.count) found"
+        return "\(model.visible.count) found"
     }
 
     private func localBrandRoute(_ name: String) -> Route? {

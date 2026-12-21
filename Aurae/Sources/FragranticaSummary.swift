@@ -448,6 +448,7 @@ struct WebPerfumeView: View {
                 }
 
                 CommunityPanel(name: perfume.name, house: perfume.house, model: model)
+                FindSimilarButton(name: perfume.name, house: perfume.house)
                 TabBarSpacer()
             }
         }

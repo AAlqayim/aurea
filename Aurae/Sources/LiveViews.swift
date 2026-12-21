@@ -270,6 +270,7 @@ struct LivePerfumeView: View {
             }
 
             CommunityPanel(name: ref.name, house: ref.house, model: community)
+            FindSimilarButton(name: ref.name, house: ref.house)
                 .task { await community.load(name: ref.name, house: ref.house) }
 
 

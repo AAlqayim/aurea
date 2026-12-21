@@ -45,6 +45,7 @@ struct PerfumeDetailView: View {
                 }
 
                 CommunityPanel(name: p.name, house: catalog.brandName(p), model: community)
+                FindSimilarButton(name: p.name, house: catalog.brandName(p))
                     .task { await community.load(name: p.name, house: catalog.brandName(p)) }
 
                 VStack(alignment: .leading, spacing: 14) {

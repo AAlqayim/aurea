@@ -95,6 +95,8 @@ struct RouteDestination: View {
                 LivePerfumeView(ref: ref)
             }
         case .web(let p): WebPerfumeView(perfume: p)
+        case .top: TopChartsView()
+        case .similar(let name, let house): SimilarView(name: name, house: house)
         case .liveHouse(let name): LiveHouseView(name: name)
         case .liveFamily(let id): LiveFamilyView(familyId: id)
         case .liveNote(let name): LiveNoteView(name: name)
