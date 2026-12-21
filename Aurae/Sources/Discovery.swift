@@ -204,35 +204,51 @@ struct SimilarPicker: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted)
-                    TextField("", text: $query, prompt: Text("Perfume you like").foregroundStyle(Theme.muted))
-                        .focused($focused).autocorrectionDisabled().foregroundStyle(Theme.cream)
-                    if model.webLoading || model.scentoLoading { ProgressView().controlSize(.small) }
-                }
-                .padding(.horizontal, 14).frame(height: 46)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .padding(16)
-                List(model.hits) { hit in
-                    Button { onPick(hit) } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(hit.name).font(Theme.label(16, .medium)).foregroundStyle(Theme.cream)
-                            Text(hit.house).font(Theme.label(13)).foregroundStyle(Theme.muted)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted)
+                        TextField("", text: $query, prompt: Text("A perfume you like").foregroundStyle(Theme.muted))
+                            .focused($focused).autocorrectionDisabled().textInputAutocapitalization(.never)
+                            .foregroundStyle(Theme.cream)
+                            .submitLabel(.search)
+                        if model.webLoading || model.scentoLoading { ProgressView().controlSize(.small).tint(Theme.muted) }
+                    }
+                    .padding(.horizontal, 14).frame(height: 46)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(.horizontal, 16)
+
+                    if query.trimmingCharacters(in: .whitespaces).count < 2 {
+                        Text("Type a perfume name, then pick it from the list.")
+                            .font(Theme.label(13)).foregroundStyle(Theme.muted).padding(.horizontal, 20)
+                    } else if model.hits.isEmpty {
+                        if model.webLoading || model.scentoLoading {
+                            VStack(spacing: 14) { ForEach(0..<5, id: \.self) { _ in SkeletonRows(count: 2) } }
+                                .padding(.horizontal, 20)
+                        } else {
+                            Text("Nothing found for \u{201C}\(query)\u{201D}. Try adding the house name.")
+                                .font(Theme.label(13)).foregroundStyle(Theme.muted).padding(.horizontal, 20)
+                        }
+                    } else {
+                        LazyVStack(spacing: 0) {
+                            ForEach(model.hits) { hit in
+                                Button { onPick(hit) } label: { HitRow(hit: hit) }
+                                    .buttonStyle(PressableStyle(scale: 0.985))
+                            }
                         }
                     }
-                    .listRowBackground(Color.clear)
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
+                .padding(.top, 8)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(Theme.ink)
-            .navigationTitle("Similar to…")
+            .navigationTitle("Similar to\u{2026}")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Cancel") { dismiss() } } }
             .task(id: query) { await model.run(query) }
             .onAppear { focused = true }
         }
+        .preferredColorScheme(.dark)
     }
 }
 
@@ -278,7 +294,7 @@ struct SimilarView: View {
                                 SimilarRow(item: item, index: i + 1)
                             }
                             .buttonStyle(PressableStyle(scale: 0.985))
-                            .appearIn(Double(min(i, 8)) * 0.03)
+                            .transition(.opacity)
                         }
                     }
                     ScentoCredit()

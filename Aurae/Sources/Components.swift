@@ -46,28 +46,14 @@ struct AccordBars: View {
     @State private var grown = false
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 4) {
             ForEach(Array(accords.prefix(limit).enumerated()), id: \.element.name) { index, accord in
                 NavigationLink(value: Route.accord(accord.name)) {
-                    GeometryReader { geo in
-                        let color = Theme.color(forAccord: accord.name)
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Theme.surfaceHigh)
-                            Capsule()
-                                .fill(LinearGradient(colors: [color, color.opacity(0.7)], startPoint: .leading, endPoint: .trailing))
-                                .frame(width: grown ? geo.size.width * CGFloat(accord.strength) / 100 : 18)
-                                .shadow(color: color.opacity(0.5), radius: 8)
-                            Text(accord.name.lowercased())
-                                .font(Theme.label(13, .semibold))
-                                .foregroundStyle(.black.opacity(0.75))
-                                .padding(.leading, 12)
-                                .opacity(grown ? 1 : 0)
-                        }
-                    }
-                    .frame(height: 30)
-                    .animation(.spring(response: 0.8, dampingFraction: 0.75).delay(Double(index) * 0.07), value: grown)
+                    AccordLine(name: accord.name, fraction: grown ? Double(accord.strength) / 100 : 0, delay: Double(index) * 0.05)
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(PressableStyle(scale: 0.98))
+                .buttonStyle(PressableStyle(scale: 0.99))
             }
         }
         .onAppear { grown = true }
@@ -76,26 +62,42 @@ struct AccordBars: View {
 
 struct FlowLayout: Layout {
     var spacing: CGFloat = 8
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxW = proposal.width ?? .infinity
-        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, widest: CGFloat = 0
-        for v in subviews {
+
+    private func rows(_ subviews: Subviews, width: CGFloat) -> [[(Int, CGSize)]] {
+        var rows: [[(Int, CGSize)]] = [[]]
+        var x: CGFloat = 0
+        for (i, v) in subviews.enumerated() {
             let s = v.sizeThatFits(.unspecified)
-            if x + s.width > maxW, x > 0 { x = 0; y += rowH + spacing; rowH = 0 }
-            x += s.width + spacing
-            rowH = max(rowH, s.height)
-            widest = max(widest, x - spacing)
+            let needed = rows[rows.count - 1].isEmpty ? s.width : x + spacing + s.width
+            if needed > width + 0.5, !rows[rows.count - 1].isEmpty {
+                rows.append([(i, s)])
+                x = s.width
+            } else {
+                rows[rows.count - 1].append((i, s))
+                x = needed
+            }
         }
-        return CGSize(width: min(widest, maxW), height: y + rowH)
+        return rows
     }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 10_000
+        let r = rows(subviews, width: width)
+        let height = r.reduce(0) { $0 + ($1.map(\.1.height).max() ?? 0) } + spacing * CGFloat(max(0, r.count - 1))
+        let used = r.map { row in row.reduce(0) { $0 + $1.1.width } + spacing * CGFloat(max(0, row.count - 1)) }.max() ?? 0
+        return CGSize(width: proposal.width ?? used, height: height)
+    }
+
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, rowH: CGFloat = 0
-        for v in subviews {
-            let s = v.sizeThatFits(.unspecified)
-            if x + s.width > bounds.maxX, x > bounds.minX { x = bounds.minX; y += rowH + spacing; rowH = 0 }
-            v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
-            x += s.width + spacing
-            rowH = max(rowH, s.height)
+        var y = bounds.minY
+        for row in rows(subviews, width: bounds.width) {
+            var x = bounds.minX
+            let h = row.map(\.1.height).max() ?? 0
+            for (i, s) in row {
+                subviews[i].place(at: CGPoint(x: x, y: y + (h - s.height) / 2), proposal: ProposedViewSize(s))
+                x += s.width + spacing
+            }
+            y += h + spacing
         }
     }
 }

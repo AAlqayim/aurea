@@ -235,16 +235,58 @@ struct SearchView: View {
     // MARK: Idle state
 
     private var idle: some View {
-        VStack(alignment: .leading, spacing: 28) {
+        VStack(alignment: .leading, spacing: 30) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("EXPLORE").font(Theme.eyebrow).tracking(1.8).foregroundStyle(Theme.muted)
+                NavigationLink(value: Route.top) {
+                    EntryRow(symbol: "chart.bar", title: "Top charts", caption: "Highest-rated worldwide, by gender and year")
+                }
+                .buttonStyle(PressableStyle(scale: 0.98))
+                Button { showSimilarPicker = true } label: {
+                    EntryRow(symbol: "arrow.triangle.branch", title: "Similar to\u{2026}", caption: "Pick a perfume, find ones like it")
+                }
+                .buttonStyle(PressableStyle(scale: 0.98))
+                Button { showNoteFinder = true } label: {
+                    EntryRow(symbol: "line.3.horizontal.decrease", title: "Find by notes", caption: "Pick up to four ingredients")
+                }
+                .buttonStyle(PressableStyle(scale: 0.98))
+            }
+            .padding(.horizontal, 20)
+
+            if !recentlyViewed.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("RECENTLY VIEWED").font(Theme.eyebrow).tracking(1.8).foregroundStyle(Theme.muted)
+                        .padding(.horizontal, 20)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(recentlyViewed, id: \.0) { id, route, name, house in
+                                NavigationLink(value: route) {
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        FlaconView(seed: id.stableSeed, liquid: [Theme.gold, Theme.copper], title: name, subtitle: house, animated: false)
+                                            .frame(width: 60, height: 86)
+                                            .frame(maxWidth: .infinity)
+                                        Text(name).font(Theme.label(13, .medium)).foregroundStyle(Theme.cream).lineLimit(1)
+                                        Text(house).font(Theme.label(11)).foregroundStyle(Theme.muted).lineLimit(1)
+                                    }
+                                    .frame(width: 104)
+                                }
+                                .buttonStyle(PressableStyle())
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                    }
+                }
+            }
+
             if !store.searches.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
-                        Text("RECENT").font(Theme.eyebrow).tracking(1.8).foregroundStyle(Theme.muted)
+                        Text("RECENT SEARCHES").font(Theme.eyebrow).tracking(1.8).foregroundStyle(Theme.muted)
                         Spacer()
                         Button("Clear") { withAnimation(.smooth) { store.clearSearches() } }
                             .font(Theme.label(12)).foregroundStyle(Theme.gold)
                     }
-                    .padding(.bottom, 6)
+                    .padding(.bottom, 4)
                     ForEach(store.searches, id: \.self) { s in
                         Button { query = s } label: {
                             HStack {
@@ -257,47 +299,16 @@ struct SearchView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        Divider().overlay(Theme.line)
+                        Rectangle().fill(Theme.line).frame(height: 0.5)
                     }
                 }
                 .padding(.horizontal, 20)
             }
 
-            VStack(spacing: 10) {
-                NavigationLink(value: Route.top) {
-                    EntryRow(symbol: "chart.bar", title: "Top charts", caption: "The world's highest-rated, by gender and year")
-                }
-                .buttonStyle(PressableStyle(scale: 0.98))
-                Button { showSimilarPicker = true } label: {
-                    EntryRow(symbol: "arrow.triangle.branch", title: "Similar to…", caption: "Pick a perfume, find ones like it")
-                }
-                .buttonStyle(PressableStyle(scale: 0.98))
-            }
-            .padding(.horizontal, 20)
-
-            Button { showNoteFinder = true } label: {
-                HStack(spacing: 14) {
-                    Image(systemName: "line.3.horizontal.decrease")
-                        .font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.gold)
-                        .frame(width: 40, height: 40)
-                        .overlay(Circle().strokeBorder(Theme.gold.opacity(0.4)))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Find by notes").font(Theme.label(16, .medium)).foregroundStyle(Theme.cream)
-                        Text("Pick up to four ingredients").font(Theme.label(13)).foregroundStyle(Theme.muted)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.muted)
-                }
-                .padding(16)
-                .card()
-            }
-            .buttonStyle(PressableStyle(scale: 0.98))
-            .padding(.horizontal, 20)
-
             VStack(alignment: .leading, spacing: 12) {
-                Text("POPULAR SEARCHES").font(Theme.eyebrow).tracking(1.8).foregroundStyle(Theme.muted)
+                Text("TRY").font(Theme.eyebrow).tracking(1.8).foregroundStyle(Theme.muted)
                 FlowLayout(spacing: 8) {
-                    ForEach(["Oud", "Vanilla", "Creed", "Fresh summer", "Rose", "Tom Ford", "Amber", "Iris"], id: \.self) { s in
+                    ForEach(["Oud", "Vanilla", "Creed", "Rose", "Tom Ford", "Amber", "Iris", "Xerjoff"], id: \.self) { s in
                         Button { query = s } label: { Tag(text: s) }.buttonStyle(.plain)
                     }
                 }
@@ -305,6 +316,15 @@ struct SearchView: View {
             .padding(.horizontal, 20)
         }
         .transition(.opacity)
+    }
+
+    /// Everything you opened recently, curated or live.
+    private var recentlyViewed: [(String, Route, String, String)] {
+        store.recent.prefix(10).compactMap { id in
+            if let p = Catalog.shared.perfume(id) { return (id, Route.perfume(id), p.name, Catalog.shared.brandName(p)) }
+            if let r = store.remoteRef(id) { return (id, Route.live(r), r.name, r.house) }
+            return nil
+        }
     }
 
     // MARK: Results
@@ -346,6 +366,13 @@ struct SearchView: View {
                     ForEach(model.visible) { hit in
                         NavigationLink(value: hit.route) { HitRow(hit: hit) }
                             .buttonStyle(PressableStyle(scale: 0.985))
+                            .contextMenu {
+                                Button("Want it", systemImage: "heart") { shelve(hit, .want) }
+                                Button("I have it", systemImage: "checkmark.seal") { shelve(hit, .have) }
+                                Button("Find similar", systemImage: "arrow.triangle.branch") { path = .similar(hit.name, hit.house) }
+                            } preview: {
+                                HitPreview(hit: hit)
+                            }
                             .simultaneousGesture(TapGesture().onEnded { store.remember(search: query) })
                             .transition(.opacity.combined(with: .offset(y: 6)))
                     }
@@ -376,6 +403,17 @@ struct SearchView: View {
         return "\(model.visible.count) found"
     }
 
+    private func shelve(_ hit: SearchHit, _ shelf: Shelf) {
+        let id: String
+        if let l = hit.local { id = l.id }
+        else {
+            let ref = hit.scento?.asRemote ?? (hit.web ?? WebPerfume(name: hit.name, house: hit.house)).asRemote
+            store.register(ref)
+            id = ref.id
+        }
+        if !store.isOn(shelf, id) { store.toggle(shelf, id) }
+    }
+
     private func localBrandRoute(_ name: String) -> Route? {
         Catalog.shared.brands.first { $0.name == name }.map { Route.brand($0.id) }
     }
@@ -384,7 +422,7 @@ struct SearchView: View {
     }
 }
 
-private struct HitRow: View {
+struct HitRow: View {
     let hit: SearchHit
     var body: some View {
         HStack(spacing: 14) {
@@ -404,6 +442,23 @@ private struct HitRow: View {
         .padding(.vertical, 10)
         .contentShape(Rectangle())
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 0.5).padding(.leading, 74) }
+    }
+}
+
+/// Long-press preview of a search result.
+struct HitPreview: View {
+    let hit: SearchHit
+    var body: some View {
+        VStack(spacing: 14) {
+            FlaconView(seed: hit.id.stableSeed, liquid: hit.liquid, title: hit.name, subtitle: hit.house, animated: false)
+                .frame(height: 200)
+            Text(hit.house.uppercased()).font(Theme.eyebrow).tracking(2).foregroundStyle(Theme.gold)
+            Text(hit.name).font(Theme.display(26)).foregroundStyle(Theme.cream).multilineTextAlignment(.center)
+            Text(hit.sources.joined(separator: " \u{00B7} ")).font(Theme.label(12)).foregroundStyle(Theme.muted)
+        }
+        .padding(28)
+        .frame(width: 300)
+        .background(Theme.ink)
     }
 }
 

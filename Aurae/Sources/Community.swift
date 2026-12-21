@@ -445,33 +445,28 @@ enum Parse {
         return Array(noteLinks(rest[..<end]).prefix(20))
     }
 
-    /// Parfumo chart: rank, name, optional concentration, "-", house, score, votes.
+    /// Parfumo chart. Each entry links to /Perfumes/{House}/{Name}; the score and vote count follow the link.
     static func top(_ html: String) -> [CommunityService.TopEntry] {
-        var links: [String] = []
-        for m in html.matches(of: /href="(https:\/\/www\.parfumo\.com\/Perfumes\/[^"\/]+\/[^"\/?#]+)"/) {
-            let u = String(m.1)
-            if ["/Tops/", "/Flops/", "/Trends/"].contains(where: u.contains) { continue }
-            if !links.contains(u) { links.append(u) }
-        }
-        let lines = text(html).components(separatedBy: "\n")
         var out: [CommunityService.TopEntry] = []
-        var i = 0
-        var expected = 1
-        while i < lines.count && expected <= 100 {
-            guard lines[i] == String(expected) else { i += 1; continue }
-            // Look ahead a few lines for: name ... "-" house score votes
-            let window = Array(lines[(i + 1)..<min(lines.count, i + 9)])
-            if let dash = window.firstIndex(of: "-"), dash >= 1, dash + 3 < window.count,
-               let score = Double(window[dash + 2]), let votes = Int(window[dash + 3].replacingOccurrences(of: ",", with: "")) {
-                let name = window[0]
-                let house = window[dash + 1]
-                let link = links.first { $0.contains("/" + CommunityService.underscored(name)) }
-                out.append(.init(rank: expected, name: name, house: house, score: score, votes: votes, url: link))
-                expected += 1
-                i += dash + 4
-            } else {
-                i += 1
-            }
+        var seen = Set<String>()
+        let pattern = /href="(?:https:\/\/www\.parfumo\.com)?(\/Perfumes\/([^"\/?#]+)\/([^"\/?#]+))"/
+        let matches = Array(html.matches(of: pattern))
+        for (k, m) in matches.enumerated() {
+            let path = String(m.1)
+            let houseRaw = String(m.2), nameRaw = String(m.3)
+            if ["Tops", "Flops", "Trends", "New", "Discover", "Dupes"].contains(houseRaw) { continue }
+            if seen.contains(path) { continue }
+            // Look between this link and the next different perfume link for "8.9 ... 13333".
+            let end = matches[(k + 1)...].first { String($0.1) != path }?.range.lowerBound ?? html.endIndex
+            let chunk = text(String(html[m.range.upperBound..<end]))
+            guard let sm = chunk.firstMatch(of: /(?:^|\s)(\d{1,2}\.\d)(?:\s|$)[\s\S]{0,40}?(\d[\d,]{0,7})(?:\s|$)/),
+                  let score = Double(sm.1), score <= 10,
+                  let votes = Int(sm.2.replacingOccurrences(of: ",", with: "")) else { continue }
+            seen.insert(path)
+            let name = Normal.pretty(nameRaw, sep: "_"), house = Normal.pretty(houseRaw, sep: "_")
+            out.append(.init(rank: out.count + 1, name: decodeEntities(name), house: decodeEntities(house),
+                             score: score, votes: votes, url: "https://www.parfumo.com" + path))
+            if out.count >= 100 { break }
         }
         return out
     }

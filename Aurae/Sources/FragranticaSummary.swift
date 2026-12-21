@@ -353,50 +353,126 @@ struct RealBottle: View {
     let url: URL
     let source: String?
     let onOpen: (URL) -> Void
-    @State private var expanded = false
+    @State private var viewer = false
+    @State private var loaded = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionTitle("The real bottle")
-            Button {
-                withAnimation(.smooth(duration: 0.45)) { expanded.toggle() }
-            } label: {
-                HStack(alignment: .center, spacing: 16) {
-                    AsyncImage(url: url, transaction: Transaction(animation: .smooth)) { phase in
+        VStack(alignment: .leading, spacing: 14) {
+            SectionTitle("The real bottle", caption: "Product photo for reference")
+            Button { viewer = true } label: {
+                ZStack {
+                    // Soft studio backdrop so a white product shot sits naturally in a dark app.
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(RadialGradient(colors: [Color(white: 0.98), Color(white: 0.88)], center: .center, startRadius: 10, endRadius: 260))
+                    AsyncImage(url: url, transaction: Transaction(animation: .smooth(duration: 0.5))) { phase in
                         switch phase {
                         case .success(let img):
                             img.resizable().scaledToFit()
-                                .transition(.opacity)
+                                .padding(.vertical, 18)
+                                .shadow(color: .black.opacity(0.18), radius: 12, y: 10)
+                                .onAppear { loaded = true }
+                                .transition(.opacity.combined(with: .scale(scale: 0.96)))
                         case .failure:
-                            Image(systemName: "photo").font(.system(size: 22)).foregroundStyle(Theme.muted)
+                            Label("Photo unavailable", systemImage: "photo").font(Theme.label(13)).foregroundStyle(.gray)
                         default:
-                            ProgressView().tint(Theme.muted)
+                            ProgressView().tint(.gray)
                         }
                     }
-                    .frame(width: expanded ? 220 : 110, height: expanded ? 290 : 146)
-                    .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    if !expanded {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Product photo for reference.").font(Theme.label(13)).foregroundStyle(Theme.cream.opacity(0.85))
-                            Text("Tap to enlarge").font(Theme.label(12)).foregroundStyle(Theme.muted)
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Spacer()
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.black.opacity(0.55))
+                                .padding(8)
+                                .background(.white.opacity(0.7), in: Circle())
+                                .opacity(loaded ? 1 : 0)
                         }
-                        .transition(.opacity)
                     }
-                    Spacer(minLength: 0)
+                    .padding(10)
                 }
-                .frame(maxWidth: .infinity, alignment: expanded ? .center : .leading)
+                .frame(height: 300)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableStyle(scale: 0.985))
             HStack(spacing: 4) {
                 Text("Photo: Fragrantica")
                 if let s = source, let u = URL(string: s) {
-                    Text("·")
+                    Text("\u{00B7}")
                     Button("View source") { onOpen(u) }.foregroundStyle(Theme.gold)
                 }
             }
             .font(Theme.label(11)).foregroundStyle(Theme.muted)
         }
+        .fullScreenCover(isPresented: $viewer) { PhotoViewer(url: url) }
+    }
+}
+
+/// Full-screen photo with pinch-to-zoom, double-tap zoom and swipe-down to close.
+struct PhotoViewer: View {
+    let url: URL
+    @Environment(\.dismiss) private var dismiss
+    @State private var scale: CGFloat = 1
+    @State private var lastScale: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var drag: CGSize = .zero
+
+    var body: some View {
+        ZStack {
+            Color(white: 0.96).ignoresSafeArea()
+                .opacity(1 - min(0.6, abs(drag.height) / 400))
+            AsyncImage(url: url) { phase in
+                if let img = phase.image {
+                    img.resizable().scaledToFit()
+                } else {
+                    ProgressView().tint(.gray)
+                }
+            }
+            .scaleEffect(scale)
+            .offset(x: offset.width + drag.width, y: offset.height + drag.height)
+            .gesture(
+                MagnifyGesture()
+                    .onChanged { v in scale = max(1, min(4, lastScale * v.magnification)) }
+                    .onEnded { _ in
+                        lastScale = scale
+                        if scale <= 1.01 { withAnimation(.smooth) { offset = .zero } }
+                    }
+                    .simultaneously(with:
+                        DragGesture()
+                            .onChanged { v in drag = v.translation }
+                            .onEnded { v in
+                                if scale <= 1.01 && abs(v.translation.height) > 120 {
+                                    dismiss()
+                                } else if scale > 1.01 {
+                                    offset.width += v.translation.width
+                                    offset.height += v.translation.height
+                                }
+                                withAnimation(.smooth) { drag = .zero }
+                            }
+                    )
+            )
+            .onTapGesture(count: 2) {
+                withAnimation(.smooth(duration: 0.35)) {
+                    if scale > 1 { scale = 1; lastScale = 1; offset = .zero } else { scale = 2.5; lastScale = 2.5 }
+                }
+            }
+            VStack {
+                HStack {
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark").font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.black.opacity(0.7))
+                            .frame(width: 36, height: 36)
+                            .background(.black.opacity(0.06), in: Circle())
+                    }
+                }
+                Spacer()
+                Text("Photo: Fragrantica \u{00B7} pinch or double-tap to zoom")
+                    .font(Theme.label(11)).foregroundStyle(.black.opacity(0.45))
+            }
+            .padding(20)
+        }
+        .statusBarHidden()
     }
 }
 
@@ -457,6 +533,7 @@ struct WebPerfumeView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task {
             store.register(perfume.asRemote)
+            store.viewed(perfume.asRemote.id)
             await model.load(name: perfume.name, house: perfume.house,
                              known: CommunityLinksFound(fragrantica: perfume.fragrantica, parfumo: perfume.parfumo))
         }

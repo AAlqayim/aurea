@@ -180,7 +180,7 @@ struct LivePerfumeView: View {
             }
         }
         .task { await load() }
-        .onAppear { store.register(ref) }
+        .onAppear { store.register(ref); store.viewed(ref.id) }
     }
 
     private var liveColors: [Color] {
