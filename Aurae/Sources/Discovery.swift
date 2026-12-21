@@ -172,10 +172,15 @@ private struct TopRow: View {
     var body: some View {
         HStack(spacing: 16) {
             Text("\(entry.rank)")
-                .font(Theme.display(entry.rank <= 3 ? 28 : 20))
+                .font(Theme.display(entry.rank <= 3 ? 24 : 18))
                 .foregroundStyle(entry.rank <= 3 ? Theme.gold : Theme.muted)
-                .frame(width: 40, alignment: .trailing)
+                .frame(width: 30, alignment: .trailing)
                 .monospacedDigit()
+            let pal = PaletteStore.get(entry.name, entry.house)
+            FlaconView(seed: Normal.key(entry.name, entry.house).stableSeed,
+                       liquid: pal?.liquid ?? [Theme.gold, Theme.copper],
+                       title: entry.name, subtitle: entry.house, animated: false, cap: pal?.cap)
+                .frame(width: 38, height: 56)
             VStack(alignment: .leading, spacing: 3) {
                 Text(entry.name).font(Theme.label(16, .medium)).foregroundStyle(Theme.cream).lineLimit(1)
                 Text(entry.house).font(Theme.label(13)).foregroundStyle(Theme.muted).lineLimit(1)
@@ -189,7 +194,7 @@ private struct TopRow: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
         .contentShape(Rectangle())
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 0.5).padding(.leading, 76) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 0.5).padding(.leading, 116) }
     }
 }
 
@@ -256,21 +261,18 @@ struct SimilarView: View {
     let name: String
     let house: String
     @State private var items: [ScentoRef] = []
+    @State private var alsoLike: [WebPerfume] = []
     @State private var local: [Perfume] = []
     @State private var basis: String?
     @State private var loading = true
-    @State private var gender: String? = nil
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 26) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("SIMILAR TO").font(Theme.eyebrow).tracking(2).foregroundStyle(Theme.muted)
                     Text(name).font(Theme.display(34)).foregroundStyle(Theme.cream)
                     Text(house).font(Theme.label(14)).foregroundStyle(Theme.muted)
-                    if let basis {
-                        Text(basis).font(Theme.label(12)).foregroundStyle(Theme.gold).padding(.top, 4)
-                    }
                 }
                 .padding(.horizontal, 20)
 
@@ -281,22 +283,47 @@ struct SimilarView: View {
                     }
                 }
 
-                if loading {
-                    VStack(spacing: 14) { ForEach(0..<5, id: \.self) { _ in SkeletonRows(count: 2) } }
-                        .padding(.horizontal, 20)
-                } else if items.isEmpty && local.isEmpty {
-                    Text("Couldn't find close matches for this one yet.").font(Theme.label(14)).foregroundStyle(Theme.muted)
-                        .padding(.horizontal, 20)
-                } else if !items.isEmpty {
-                    VStack(spacing: 0) {
-                        ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-                            NavigationLink(value: Route.live(item.asRemote)) {
-                                SimilarRow(item: item, index: i + 1)
+                if !alsoLike.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("FRAGRANTICA WEARERS ALSO LIKE").font(Theme.eyebrow).tracking(1.8).foregroundStyle(Theme.muted)
+                            .padding(.horizontal, 20).padding(.bottom, 4)
+                        VStack(spacing: 0) {
+                            ForEach(alsoLike) { p in
+                                NavigationLink(value: Route.web(p)) {
+                                    HitRow(hit: SearchHit(id: p.id, name: p.name, house: p.house, web: p))
+                                }
+                                .buttonStyle(PressableStyle(scale: 0.985))
                             }
-                            .buttonStyle(PressableStyle(scale: 0.985))
                         }
                     }
-                    ScentoCredit()
+                }
+
+                if !items.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("SAME STRUCTURE").font(Theme.eyebrow).tracking(1.8).foregroundStyle(Theme.muted)
+                            .padding(.horizontal, 20)
+                        if let basis {
+                            Text(basis).font(Theme.label(12)).foregroundStyle(Theme.gold).padding(.horizontal, 20).padding(.bottom, 4)
+                        }
+                        VStack(spacing: 0) {
+                            ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                                NavigationLink(value: Route.live(item.asRemote)) { SimilarRow(item: item, index: i + 1) }
+                                    .buttonStyle(PressableStyle(scale: 0.985))
+                            }
+                        }
+                        ScentoCredit().padding(.top, 6)
+                    }
+                }
+
+                if loading {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small).tint(Theme.muted)
+                        Text("Looking across Scento and Fragrantica\u{2026}").font(Theme.label(13)).foregroundStyle(Theme.muted)
+                    }
+                    .padding(.horizontal, 20)
+                } else if items.isEmpty && local.isEmpty && alsoLike.isEmpty {
+                    Text("Couldn't find close matches for this one yet.").font(Theme.label(14)).foregroundStyle(Theme.muted)
+                        .padding(.horizontal, 20)
                 }
                 TabBarSpacer()
             }
@@ -314,23 +341,32 @@ struct SimilarView: View {
         if let p = catalog.perfumes.first(where: { Normal.match($0.name, catalog.brandName($0), want: name, house) >= 12 }) {
             local = catalog.similar(to: p)
         }
-        // 1. Scento's structural neighbours.
-        if let n = try? await ScentoAPI.shared.neighbours(name), let list = n.detail.neighbours, !list.isEmpty {
-            withAnimation(.smooth) { items = list; basis = "Matched by structure and materials" }
-            if let more = n.continuation, let m = try? await ScentoAPI.shared.neighbours(name, continuation: more) {
-                withAnimation(.smooth) { items += m.detail.neighbours ?? [] }
-            }
-            return
+        async let scento: Void = loadScento()
+        async let community: Void = loadCommunity()
+        _ = await (scento, community)
+    }
+
+    private func loadScento() async {
+        guard let n = try? await ScentoAPI.shared.neighbours(name), let list = n.detail.neighbours, !list.isEmpty else { return }
+        withAnimation(.smooth) { items = list; basis = "Matched by structure and materials" }
+        if let more = n.continuation, let m = try? await ScentoAPI.shared.neighbours(name, continuation: more) {
+            withAnimation(.smooth) { items += m.detail.neighbours ?? [] }
         }
-        // 2. Fall back to the perfume's own notes (from Fragrantica/Parfumo) and match them.
+    }
+
+    /// Fragrantica's "people who like this also like", plus a notes-based match if Scento had nothing.
+    private func loadCommunity() async {
         let model = CommunityModel()
         await model.load(name: name, house: house)
-        if let n = model.notes {
+        if case .ready(let f) = model.fragrantica, !f.alsoLike.isEmpty {
+            withAnimation(.smooth) { alsoLike = f.alsoLike }
+        }
+        if items.isEmpty, let n = model.notes {
             let key = Array((n.heart + n.base + n.top).prefix(3))
             if !key.isEmpty, let m = try? await ScentoAPI.shared.match(materials: key) {
-                withAnimation(.smooth) {
-                    items = (m.detail.perfumes ?? []).filter { Normal.words($0.name) != Normal.words(name) }
-                    basis = "Matched on its key notes: " + key.joined(separator: ", ")
+                let list = (m.detail.perfumes ?? []).filter { Normal.words($0.name) != Normal.words(name) }
+                if !list.isEmpty {
+                    withAnimation(.smooth) { items = list; basis = "Matched on its key notes: " + key.joined(separator: ", ") }
                 }
             }
         }

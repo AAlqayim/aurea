@@ -25,6 +25,7 @@ struct FragranticaData: Codable, Hashable {
     var sillage: [Vote] = []
     var gender: [Vote] = []
     var value: [Vote] = []
+    var alsoLike: [WebPerfume] = []
     var longevitySummary: String?
     var sillageSummary: String?
     var shareImage: String?
@@ -246,7 +247,7 @@ actor CommunityService {
     }
 
     /// Fragrantica's search page renders its results with scripts, so it's read through the browser.
-    private func fragranticaSiteSearch(_ query: String) async -> [WebPerfume] {
+    func fragranticaSiteSearch(_ query: String) async -> [WebPerfume] {
         var c = URLComponents(string: "https://www.fragrantica.com/search/")!
         c.queryItems = [URLQueryItem(name: "query", value: query)]
         guard let u = c.url else { return [] }
@@ -369,11 +370,30 @@ actor CommunityService {
         return list
     }
 
+    /// Extra engines that serve plain HTML, tried one at a time when the main search misses.
+    private func fallbackEngines(_ query: String) async -> [WebPerfume] {
+        let engines = ["https://search.brave.com/search?source=web&q=",
+                       "https://www.mojeek.com/search?q=",
+                       "https://lite.duckduckgo.com/lite/?q="]
+        for e in engines {
+            let found = await engineLinks(e, query, suffix: "")
+            if !found.isEmpty { return found }
+        }
+        return []
+    }
+
     /// Finds the two site pages for a known perfume.
     func links(name: String, house: String) async -> CommunityLinksFound {
         let key = "links|" + Normal.key(name, house)
-        if let c = CommunityCache.get(key, CommunityLinksFound.self), c.fragrantica != nil || c.parfumo != nil { return c }
-        let hits = await webSearch("\(name) \(house)")
+        if let c = CommunityCache.get(key, CommunityLinksFound.self), c.fragrantica != nil, c.parfumo != nil { return c }
+        var hits = await webSearch("\(name) \(house)")
+        if !hits.contains(where: { $0.fragrantica != nil && Normal.match($0.name, $0.house, want: name, house) >= 9 }) {
+            hits += await fallbackEngines("\(name) \(house) site:fragrantica.com/perfume")
+            hits += await fragranticaSiteSearch("\(name) \(house)")
+        }
+        if !hits.contains(where: { $0.parfumo != nil && Normal.match($0.name, $0.house, want: name, house) >= 9 }) {
+            hits += await fallbackEngines("\(name) \(house) site:parfumo.com/Perfumes")
+        }
         func best(_ list: [WebPerfume]) -> WebPerfume? {
             list.map { ($0, Normal.match($0.name, $0.house, want: name, house)) }
                 .filter { $0.1 >= 9 }
@@ -388,8 +408,20 @@ actor CommunityService {
             let guess = "https://www.parfumo.com/Perfumes/\(Self.underscored(house))/\(Self.underscored(name))"
             if let u = URL(string: guess), (try? await html(u, allowBrowser: false)) != nil { result.parfumo = guess }
         }
+        let old = CommunityCache.get(key, CommunityLinksFound.self)
+        result.fragrantica = result.fragrantica ?? old?.fragrantica
+        result.parfumo = result.parfumo ?? old?.parfumo
         if result.fragrantica != nil || result.parfumo != nil { CommunityCache.set(key, result) }
         return result
+    }
+
+    /// Saves a page the person picked by hand.
+    func setLink(name: String, house: String, fragrantica: String? = nil, parfumo: String? = nil) {
+        let key = "links|" + Normal.key(name, house)
+        var l = CommunityCache.get(key, CommunityLinksFound.self) ?? CommunityLinksFound()
+        if let fragrantica { l.fragrantica = fragrantica }
+        if let parfumo { l.parfumo = parfumo }
+        CommunityCache.set(key, l)
     }
 
     static func underscored(_ s: String) -> String {
@@ -479,6 +511,16 @@ enum Parse {
             if title.contains("for women and men") { d.audience = "Unisex" }
             else if title.contains("for women") { d.audience = "Feminine" }
             else if title.contains("for men") { d.audience = "Masculine" }
+        }
+        // "People who like this also like": names and links only.
+        if let start = html.range(of: "People who like this also like") {
+            let rest = html[start.upperBound...]
+            let end = rest.range(of: "Find more recommendations")?.lowerBound ?? rest.index(rest.startIndex, offsetBy: min(20000, rest.count))
+            var seen = Set<String>()
+            for m in String(rest[..<end]).matches(of: /https?:\/\/www\.fragrantica\.com\/perfume\/[A-Za-z0-9_\-%.]+\/[A-Za-z0-9_\-%.]+-\d+\.html/) {
+                let u = String(m.0)
+                if u != url, seen.insert(u).inserted, let p = WebPerfume(fragranticaURL: u) { d.alsoLike.append(p) }
+            }
         }
         // og:image is Fragrantica's summary graphic, not the bottle; keep it only to read the voting summary from.
         if let m = html.firstMatch(of: /property="og:image"\s+content="([^"]+)"/) { d.shareImage = String(m.1) }

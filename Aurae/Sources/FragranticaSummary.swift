@@ -1,5 +1,6 @@
 import SwiftUI
 import ImageIO
+import WebKit
 import UIKit
 
 // MARK: - Loader shared by every perfume page
@@ -88,6 +89,20 @@ final class CommunityModel {
         _ = await (f, p, ph)
     }
 
+    func useLink(_ url: String, site: LinkPicker.Site, name: String, house: String) async {
+        var l = links ?? CommunityLinksFound()
+        if site == .fragrantica { l.fragrantica = url } else { l.parfumo = url }
+        withAnimation(Theme.spring) { links = l }
+        if site == .fragrantica {
+            photoChecked = false
+            async let f: Void = loadFragrantica(url)
+            async let ph: Void = loadPhoto(name: name, house: house)
+            _ = await (f, ph)
+        } else {
+            await loadParfumo(url)
+        }
+    }
+
     func retry(name: String, house: String) async {
         started = false
         await load(name: name, house: house, known: links)
@@ -141,6 +156,7 @@ struct CommunityPanel: View {
     let house: String
     let model: CommunityModel
     @State private var open: URL?
+    @State private var picker: LinkPicker.Site?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
@@ -157,6 +173,16 @@ struct CommunityPanel: View {
         }
         .padding(.horizontal, 20)
         .inAppBrowser($open)
+        .sheet(item: $picker) { site in
+            LinkPicker(site: site, query: "\(name) \(house)") { url in
+                Task {
+                    await CommunityService.shared.setLink(name: name, house: house,
+                                                          fragrantica: site == .fragrantica ? url : nil,
+                                                          parfumo: site == .parfumo ? url : nil)
+                    await model.useLink(url, site: site, name: name, house: house)
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -164,7 +190,8 @@ struct CommunityPanel: View {
         SourceBlock(title: "Fragrantica", link: model.links?.fragrantica.flatMap(URL.init(string:)), onOpen: { open = $0 }) {
             switch model.fragrantica {
             case .idle, .loading: SkeletonRows(count: 3)
-            case .missing: SourceNote(text: "Not listed on Fragrantica.")
+            case .missing:
+                SourceNote(text: "Couldn't find it on Fragrantica automatically.", actionTitle: "Find it") { picker = .fragrantica }
             case .failed(let m): SourceNote(text: m, retry: { Task { await model.retry(name: name, house: house) } })
             case .ready(let f):
                 FragranticaFigures(data: f)
@@ -178,7 +205,8 @@ struct CommunityPanel: View {
         SourceBlock(title: "Parfumo", link: model.links?.parfumo.flatMap(URL.init(string:)), onOpen: { open = $0 }) {
             switch model.parfumo {
             case .idle, .loading: SkeletonRows(count: 4)
-            case .missing: SourceNote(text: "Not listed on Parfumo.")
+            case .missing:
+                SourceNote(text: "Couldn't find it on Parfumo automatically.", actionTitle: "Find it") { picker = .parfumo }
             case .failed(let m): SourceNote(text: m, retry: { Task { await model.retry(name: name, house: house) } })
             case .ready(let p): ParfumoFigures(data: p)
             }
@@ -225,15 +253,90 @@ private struct SourceBlock<Content: View>: View {
 
 private struct SourceNote: View {
     let text: String
+    var actionTitle = "Retry"
     var retry: (() -> Void)?
     var body: some View {
         HStack {
             Text(text).font(Theme.label(13)).foregroundStyle(Theme.muted)
             Spacer()
             if let retry {
-                Button("Retry", action: retry).font(Theme.label(13, .medium)).foregroundStyle(Theme.gold)
+                Button(actionTitle, action: retry).font(Theme.label(13, .medium)).foregroundStyle(Theme.gold)
             }
         }
+    }
+}
+
+/// Lets the person open the site's search, tap the right perfume and use that page.
+struct LinkPicker: View {
+    enum Site: String, Identifiable { case fragrantica, parfumo; var id: String { rawValue } }
+    let site: Site
+    let query: String
+    let onPick: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var current: String = ""
+
+    private var start: URL {
+        let q = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
+        switch site {
+        case .fragrantica: return URL(string: "https://www.fragrantica.com/search/?query=\(q)")!
+        case .parfumo: return URL(string: "https://www.parfumo.com/s_perfumes_x.php?in=1&filter=\(q)")!
+        }
+    }
+    private var isPerfumePage: Bool {
+        switch site {
+        case .fragrantica: return current.firstMatch(of: /fragrantica\.com\/perfume\/[^\/]+\/[^\/]+-\d+\.html/) != nil
+        case .parfumo: return current.firstMatch(of: /parfumo\.com\/Perfumes\/[^\/]+\/[^\/?#]+$/) != nil
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            URLWatchingWebView(url: start) { current = $0 }
+                .ignoresSafeArea(edges: .bottom)
+                .safeAreaInset(edge: .bottom) {
+                    if isPerfumePage {
+                        Button {
+                            onPick(current)
+                            dismiss()
+                        } label: {
+                            Text("Use this perfume")
+                                .font(Theme.label(16, .medium)).foregroundStyle(Theme.ink)
+                                .frame(maxWidth: .infinity).padding(.vertical, 14)
+                                .background(Theme.gold, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .padding(16)
+                        .background(.ultraThinMaterial)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .animation(.smooth(duration: 0.3), value: isPerfumePage)
+                .navigationTitle(site == .fragrantica ? "Find on Fragrantica" : "Find on Parfumo")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Cancel") { dismiss() } } }
+        }
+    }
+}
+
+
+private struct URLWatchingWebView: UIViewRepresentable {
+    let url: URL
+    let onURL: (String) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(onURL: onURL) }
+    func makeUIView(context: Context) -> WKWebView {
+        let wv = WKWebView()
+        wv.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+        context.coordinator.observation = wv.observe(\.url, options: [.new]) { v, _ in
+            let s = v.url?.absoluteString ?? ""
+            DispatchQueue.main.async { context.coordinator.onURL(s) }
+        }
+        wv.load(URLRequest(url: url))
+        return wv
+    }
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    final class Coordinator {
+        let onURL: (String) -> Void
+        var observation: NSKeyValueObservation?
+        init(onURL: @escaping (String) -> Void) { self.onURL = onURL }
     }
 }
 

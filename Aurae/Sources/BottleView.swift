@@ -241,14 +241,16 @@ private struct FlaconPainter {
             center: CGPoint(x: shadow.midX, y: shadow.midY), startRadius: 0, endRadius: shadow.width / 2))
         // Caustic: coloured light that passed through the liquid, landing behind the bottle
         let pulse = time > 0 ? 0.85 + 0.15 * sin(time * 1.3) : 1
-        let caustic = CGRect(x: r.midX - r.width * 0.2 + CGFloat(tilt) * r.width * 0.3, y: r.maxY - h * 0.005, width: r.width * 0.95, height: h * 0.045)
-        ctx.fill(Path(ellipseIn: caustic), with: .radialGradient(
-            Gradient(colors: [base.opacity(0.55 * pulse), base.opacity(0.15), .clear]),
+        let caustic = CGRect(x: r.midX - r.width * 0.42, y: r.maxY - h * 0.012, width: r.width * 0.84, height: h * 0.04)
+        var light = ctx
+        light.blendMode = .plusLighter
+        light.fill(Path(ellipseIn: caustic), with: .radialGradient(
+            Gradient(colors: [base.opacity(0.35 * pulse), base.opacity(0.08), .clear]),
             center: CGPoint(x: caustic.midX, y: caustic.midY), startRadius: 0, endRadius: caustic.width / 2))
-        // Soft halo
-        ctx.fill(Path(ellipseIn: r.insetBy(dx: -r.width * 0.3, dy: -r.height * 0.2)), with: .radialGradient(
-            Gradient(colors: [base.opacity(0.22), .clear]),
-            center: CGPoint(x: r.midX, y: r.midY), startRadius: 0, endRadius: r.width))
+        // Soft halo: light only, so dark bottles don't get a dark block behind them
+        light.fill(Path(ellipseIn: r.insetBy(dx: -r.width * 0.35, dy: -r.height * 0.25)), with: .radialGradient(
+            Gradient(colors: [base.opacity(0.14), .clear]),
+            center: CGPoint(x: r.midX, y: r.midY), startRadius: 0, endRadius: r.width * 0.95))
     }
 
     private func drawReflection(_ ctx: inout GraphicsContext, _ glass: Path, _ r: CGRect) {
@@ -256,16 +258,16 @@ private struct FlaconPainter {
         refl.clip(to: Path(CGRect(x: 0, y: r.maxY, width: w, height: h - r.maxY)))
         refl.translateBy(x: 0, y: r.maxY * 2)
         refl.scaleBy(x: 1, y: -1)
-        refl.opacity = 0.12
-        refl.fill(glass, with: .linearGradient(Gradient(colors: [base.opacity(0), base]),
-                                               startPoint: CGPoint(x: r.midX, y: r.minY + r.height * 0.5), endPoint: CGPoint(x: r.midX, y: r.maxY)))
+        refl.opacity = 0.08
+        refl.fill(glass, with: .linearGradient(Gradient(colors: [.clear, .clear, base]),
+                                               startPoint: CGPoint(x: r.midX, y: r.minY), endPoint: CGPoint(x: r.midX, y: r.maxY)))
     }
 
     private func drawSideFace(_ ctx: inout GraphicsContext, _ r: CGRect) {
         guard depth > 0 else { return }
         // Side face shows on the side the bottle is turned away from.
-        let d = depth * CGFloat(0.6 + 0.4 * abs(tilt)) * (tilt >= 0 ? -1 : 1)
-        var side = bodyPath(r.offsetBy(dx: d, dy: -abs(d) * 0.35))
+        let d = depth * 0.55 * (tilt > 0 ? -1 : 1)
+        var side = bodyPath(r.offsetBy(dx: d, dy: -abs(d) * 0.3))
         side = side.subtracting(bodyPath(r))
         ctx.fill(side, with: .linearGradient(
             Gradient(colors: [base.opacity(0.45), Color.black.opacity(0.45)]),
@@ -452,7 +454,7 @@ private struct FlaconPainter {
 
     private func drawCap(_ ctx: inout GraphicsContext, above neck: CGRect) {
         let capH = h * 0.2
-        let shift = -CGFloat(tilt) * 3
+        let shift: CGFloat = 0
         func topEllipse(_ c: CGRect, _ ratio: CGFloat = 0.22) {
             let e = CGRect(x: c.minX, y: c.minY - c.width * ratio / 2, width: c.width, height: c.width * ratio)
             ctx.fill(Path(ellipseIn: e), with: .linearGradient(
