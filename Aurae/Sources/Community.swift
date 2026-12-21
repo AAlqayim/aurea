@@ -249,14 +249,30 @@ actor CommunityService {
 
     /// Finds Fragrantica and Parfumo perfume pages for a free-text query.
     func webSearch(_ query: String, page: Int = 0) async -> [WebPerfume] {
-        let cacheKey = "web2|\(Normal.words(query))|\(page)"
+        let cacheKey = "web3|\(Normal.words(query))|\(page)"
         if let c = CommunityCache.get(cacheKey, [WebPerfume].self), !c.isEmpty { return c }
-        var result = await searchEngines(query, page: page)
-        // Fragrantica's own search, when the engines found little.
-        if page == 0 && result.filter({ $0.fragrantica != nil }).count < 3 {
-            for p in await fragranticaSiteSearch(query) where !result.contains(where: { $0.id == p.id }) {
-                result.append(p)
+        func add(_ list: [WebPerfume], to result: inout [WebPerfume]) {
+            for p in list where Self.relevant(p, to: query) {
+                if let i = result.firstIndex(where: { $0.id == p.id }) {
+                    result[i].fragrantica = result[i].fragrantica ?? p.fragrantica
+                    result[i].parfumo = result[i].parfumo ?? p.parfumo
+                    result[i].gender = result[i].gender ?? p.gender
+                } else {
+                    result.append(p)
+                }
             }
+        }
+        var result: [WebPerfume] = []
+        add(await searchEngines(query, page: page), to: &result)
+        // Too few real matches: search Fragrantica itself and the extra engines too.
+        if page == 0 && result.filter({ $0.fragrantica != nil }).count < 6 {
+            async let site = fragranticaSiteSearch(query)
+            async let more = fallbackEngines("\(query) site:fragrantica.com/perfume")
+            add(await site, to: &result)
+            add(await more, to: &result)
+        }
+        if page == 0 && result.filter({ $0.parfumo != nil }).count < 4 {
+            add(await fallbackEngines("\(query) site:parfumo.com/Perfumes"), to: &result)
         }
         for p in result { if let f = p.fragrantica { learn(fromFragranticaURL: f) } }
         // Remember each perfume's pages so its detail view doesn't need to search again.
@@ -268,6 +284,14 @@ actor CommunityService {
         }
         if !result.isEmpty { CommunityCache.set(cacheKey, result) }
         return result
+    }
+
+    /// A result counts only if every word of the query appears in its name or house (allowing word prefixes).
+    static func relevant(_ p: WebPerfume, to query: String) -> Bool {
+        let hay = Normal.words(p.name + " " + p.house).split(separator: " ").map(String.init)
+        let wanted = Normal.words(query).split(separator: " ").map(String.init).filter { $0.count >= 2 }
+        guard !wanted.isEmpty else { return true }
+        return wanted.allSatisfy { w in hay.contains { $0 == w || $0.hasPrefix(w) || (w.count >= 4 && w.hasPrefix($0) && $0.count >= 3) } }
     }
 
     /// Fragrantica's search page renders its results with scripts, so it's read through the browser.

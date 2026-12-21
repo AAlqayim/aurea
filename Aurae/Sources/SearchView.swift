@@ -163,7 +163,9 @@ final class SearchModel {
     private func rank(_ h: SearchHit, _ q: String) -> Int {
         let n = Normal.words(h.name), full = n + " " + Normal.words(h.house)
         var s = h.sources.count * 3
-        if n == q { s += 30 } else if n.hasPrefix(q) { s += 20 } else if full.contains(q) { s += 10 }
+        if n == q { s += 30 } else if n.hasPrefix(q) { s += 20 } else if full.contains(q) { s += 10 } else { s -= 25 }
+        if n.split(separator: " ").contains(Substring(q)) { s += 8 }   // whole-word match
+        if h.web?.fragrantica != nil { s += 2 }
         if h.local != nil { s += 2 }
         return s
     }
