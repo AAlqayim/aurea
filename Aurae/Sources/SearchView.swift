@@ -174,7 +174,7 @@ struct SearchView: View {
     @State private var model = SearchModel()
     @State private var showNoteFinder = false
     @State private var showSimilarPicker = false
-    @State private var path: Route?
+    @Environment(\.navigate) private var navigate
     @State private var pendingRoute: Route?
     @Environment(UserStore.self) private var store
     @FocusState private var focused: Bool
@@ -202,7 +202,7 @@ struct SearchView: View {
             NoteFinderSheet().presentationCornerRadius(28)
         }
         .sheet(isPresented: $showSimilarPicker, onDismiss: {
-            if let p = pendingRoute { pendingRoute = nil; path = p }
+            if let p = pendingRoute { pendingRoute = nil; navigate(p) }
         }) {
             SimilarPicker { hit in
                 if let w = hit.web {
@@ -214,7 +214,6 @@ struct SearchView: View {
             }
             .presentationCornerRadius(28)
         }
-        .navigationDestination(item: $path) { RouteDestination(route: $0) }
     }
 
     private var searchBar: some View {
@@ -382,7 +381,7 @@ struct SearchView: View {
                             .contextMenu {
                                 Button("Want it", systemImage: "heart") { shelve(hit, .want) }
                                 Button("I have it", systemImage: "checkmark.seal") { shelve(hit, .have) }
-                                Button("Find similar", systemImage: "arrow.triangle.branch") { path = .similar(hit.name, hit.house) }
+                                Button("Find similar", systemImage: "arrow.triangle.branch") { navigate(.similar(hit.name, hit.house)) }
                             } preview: {
                                 HitPreview(hit: hit)
                             }

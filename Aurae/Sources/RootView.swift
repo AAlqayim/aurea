@@ -37,6 +37,11 @@ struct RootView: View {
                 ForEach(Tab.allCases) { t in
                     NavigationStack(path: binding(for: t)) {
                         screen(for: t)
+                            .environment(\.navigate, NavigateAction { route in
+                                var p = paths[t] ?? NavigationPath()
+                                p.append(route)
+                                paths[t] = p
+                            })
                             .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
                     }
                     .modifier(TabEntrance(active: tab == t))
@@ -187,5 +192,24 @@ struct TabEntrance: ViewModifier {
                 shown = false
                 withAnimation(.smooth(duration: 0.32)) { shown = true }
             }
+    }
+}
+
+
+/// Pushes a route onto the current tab's stack, for code that navigates without a NavigationLink.
+struct NavigateAction {
+    let push: (Route) -> Void
+    init(_ push: @escaping (Route) -> Void) { self.push = push }
+    func callAsFunction(_ route: Route) { push(route) }
+}
+
+private struct NavigateKey: EnvironmentKey {
+    static let defaultValue = NavigateAction { _ in }
+}
+
+extension EnvironmentValues {
+    var navigate: NavigateAction {
+        get { self[NavigateKey.self] }
+        set { self[NavigateKey.self] = newValue }
     }
 }
