@@ -18,7 +18,8 @@ struct AuraeApp: App {
                 // Home is built and laid out underneath from the start, so the reveal has nothing left to load.
                 RootView()
                     .environment(store)
-                    .scaleEffect(phase == .intro ? 1.06 : 1)
+                    .scaleEffect(phase == .intro ? 1.08 : 1)
+                    .opacity(phase == .intro ? 0.6 : 1)
                 if phase != .done {
                     SplashView(phase: phase)
                         .allowsHitTesting(false)
@@ -29,9 +30,11 @@ struct AuraeApp: App {
             .preferredColorScheme(.dark)
             .tint(Theme.gold)
             .task {
-                try? await Task.sleep(for: .seconds(2.0))
-                withAnimation(.timingCurve(0.65, 0, 0.25, 1, duration: 0.85)) { phase = .outro }
-                try? await Task.sleep(for: .seconds(0.9))
+                try? await Task.sleep(for: .seconds(3.1))
+                withAnimation(.timingCurve(0.55, 0, 0.2, 1, duration: 1.5)) { phase = .outro }
+                try? await Task.sleep(for: .seconds(0.35))
+                LaunchState.shared.revealed = true
+                try? await Task.sleep(for: .seconds(1.3))
                 phase = .done
             }
         }
@@ -39,6 +42,13 @@ struct AuraeApp: App {
 }
 
 enum LaunchPhase { case intro, outro, done }
+
+/// Lets the home screen hold its entrance animations until the splash opens.
+@Observable
+final class LaunchState {
+    static let shared = LaunchState()
+    var revealed = false
+}
 
 struct SplashView: View {
     let phase: LaunchPhase
@@ -52,7 +62,8 @@ struct SplashView: View {
             ZStack {
                 Theme.ink
                 TimelineView(.animation) { tl in
-                    let t = tl.date.timeIntervalSince(start)
+                    // Played at a calmer pace than real time.
+                    let t = tl.date.timeIntervalSince(start) / 1.55
                     Canvas { ctx, sz in SplashPainter(t: t, size: sz).draw(&ctx) }
                 }
                 VStack(spacing: 10) {
@@ -68,8 +79,7 @@ struct SplashView: View {
                 }
                 .offset(y: 104)
             }
-            .scaleEffect(phase == .intro ? 1 : 1.12)
-            .opacity(phase == .intro ? 1 : 0.0)
+            .scaleEffect(phase == .intro ? 1 : 1.05)
             // Circular reveal: a hole opens from the centre of the ripple and widens to the edges.
             .mask {
                 Rectangle()
@@ -85,7 +95,7 @@ struct SplashView: View {
         .ignoresSafeArea()
         .onAppear {
             start = Date()
-            withAnimation(.smooth(duration: 0.8).delay(1.0)) { titleShown = true }
+            withAnimation(.smooth(duration: 1.1).delay(1.9)) { titleShown = true }
         }
     }
 }

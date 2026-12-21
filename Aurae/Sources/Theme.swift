@@ -121,13 +121,17 @@ struct CardBackground: ViewModifier {
 struct AppearIn: ViewModifier {
     var delay: Double = 0
     @State private var shown = false
+    private var launch = LaunchState.shared
+    init(delay: Double = 0) { self.delay = delay }
     func body(content: Content) -> some View {
         content
             .opacity(shown ? 1 : 0)
-            .offset(y: shown ? 0 : 8)
-            .onAppear {
-                withAnimation(.smooth(duration: 0.55).delay(min(delay, 0.2))) { shown = true }
-            }
+            .offset(y: shown ? 0 : 14)
+            .onAppear { if launch.revealed { reveal(after: min(delay, 0.2)) } }
+            .onChange(of: launch.revealed) { _, now in if now { reveal(after: 0.1 + delay * 2.2) } }
+    }
+    private func reveal(after d: Double) {
+        withAnimation(.smooth(duration: launch.revealed && d > 0.1 ? 0.9 : 0.55).delay(d)) { shown = true }
     }
 }
 
