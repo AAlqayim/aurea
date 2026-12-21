@@ -56,7 +56,7 @@ final class SearchModel {
         scentoLoading = true
         webLoading = q.count >= 3
         async let scento: [ScentoRef] = (try? await ScentoAPI.shared.search(q, kind: "any").detail.matches) ?? []
-        async let web: [WebPerfume] = q.count >= 3 ? await Community.shared.webSearch(q) : []
+        async let web: [WebPerfume] = q.count >= 3 ? await CommunityService.shared.webSearch(q) : []
 
         let s = await scento
         guard !Task.isCancelled, current == q else { return }

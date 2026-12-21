@@ -157,8 +157,8 @@ enum CommunityCache {
 
 // MARK: - Fetching
 
-actor Community {
-    static let shared = Community()
+actor CommunityService {
+    static let shared = CommunityService()
 
     private let session: URLSession = {
         let c = URLSessionConfiguration.default
@@ -445,7 +445,7 @@ final class BrowserLoader: NSObject, ObservableObject, WKNavigationDelegate {
         resumeFinish()
         for i in 0..<16 {
             let h = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
-            if !h.isEmpty && !Community.isChallenge(h) { return h }
+            if !h.isEmpty && !CommunityService.isChallenge(h) { return h }
             if i == 3 { verifying = true }
             if i > 3 && !verifying { break }
             try await Task.sleep(for: .seconds(1))
@@ -454,7 +454,7 @@ final class BrowserLoader: NSObject, ObservableObject, WKNavigationDelegate {
         for _ in 0..<60 where verifying {
             try await Task.sleep(for: .seconds(1))
             let h = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
-            if !h.isEmpty && !Community.isChallenge(h) { verifying = false; return h }
+            if !h.isEmpty && !CommunityService.isChallenge(h) { verifying = false; return h }
         }
         verifying = false
         throw CommunityError.blocked

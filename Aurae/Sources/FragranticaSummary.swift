@@ -43,7 +43,7 @@ final class CommunityModel {
         parfumo = .loading
         var l = known ?? CommunityLinksFound()
         if l.fragrantica == nil || l.parfumo == nil {
-            let found = await Community.shared.links(name: name, house: house)
+            let found = await CommunityService.shared.links(name: name, house: house)
             l.fragrantica = l.fragrantica ?? found.fragrantica
             l.parfumo = l.parfumo ?? found.parfumo
         }
@@ -61,7 +61,7 @@ final class CommunityModel {
     private func loadFragrantica(_ url: String?) async {
         guard let url else { withAnimation(Theme.spring) { fragrantica = .missing }; return }
         do {
-            let d = try await withTimeout(30) { try await Community.shared.fragrantica(url) }
+            let d = try await withTimeout(30) { try await CommunityService.shared.fragrantica(url) }
             withAnimation(Theme.spring) { fragrantica = .ready(d) }
         } catch {
             withAnimation(Theme.spring) { fragrantica = .failed(error.localizedDescription) }
@@ -71,7 +71,7 @@ final class CommunityModel {
     private func loadParfumo(_ url: String?) async {
         guard let url else { withAnimation(Theme.spring) { parfumo = .missing }; return }
         do {
-            let d = try await withTimeout(30) { try await Community.shared.parfumo(url) }
+            let d = try await withTimeout(30) { try await CommunityService.shared.parfumo(url) }
             withAnimation(Theme.spring) { parfumo = .ready(d) }
         } catch {
             withAnimation(Theme.spring) { parfumo = .failed(error.localizedDescription) }
