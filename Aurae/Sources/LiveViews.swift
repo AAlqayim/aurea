@@ -189,14 +189,8 @@ struct LivePerfumeView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Group {
-                if let tint = community.bottleTint {
-                    FlaconView(seed: (ref.name + ref.house).stableSeed, liquid: [tint, tint.opacity(0.8)],
-                               title: ref.name, subtitle: ref.house, interactive: true)
-                } else {
-                    LiveBottle(name: ref.name, house: ref.house, family: ref.family, interactive: true)
-                }
-            }
+            LiveBottle(name: ref.name, house: ref.house, family: ref.family, interactive: true, palette: community.palette)
+                .animation(.smooth(duration: 0.8), value: community.palette)
                 .frame(height: 260)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 10)
@@ -422,10 +416,12 @@ struct LiveBottle: View {
     let family: String
     var animated = true
     var interactive = false
+    var palette: BottlePalette? = nil
     var body: some View {
         let c = Theme.color(forScentoFamily: family)
-        FlaconView(seed: (name + house).stableSeed, liquid: [c, c.opacity(0.75), Theme.copper.opacity(0.8)],
-                   title: name, subtitle: house, animated: animated, interactive: interactive)
+        let pal = palette ?? PaletteStore.get(name, house)
+        FlaconView(seed: (name + house).stableSeed, liquid: pal?.liquid ?? [c, c.opacity(0.75), Theme.copper.opacity(0.8)],
+                   title: name, subtitle: house, animated: animated, interactive: interactive, cap: pal?.cap)
     }
 }
 

@@ -9,13 +9,16 @@ struct BottleView: View {
     var interactive: Bool = false
 
     var body: some View {
+        let house = Catalog.shared.brandName(perfume)
+        let pal = PaletteStore.get(perfume.name, house)
         FlaconView(
             seed: perfume.id.stableSeed,
-            liquid: Theme.gradient(for: perfume),
+            liquid: pal.map(\.liquid) ?? Theme.gradient(for: perfume),
             title: perfume.name,
-            subtitle: Catalog.shared.brandName(perfume),
+            subtitle: house,
             animated: animated,
-            interactive: interactive
+            interactive: interactive,
+            cap: pal?.cap
         )
     }
 }
@@ -55,13 +58,14 @@ struct FlaconView: View {
     let subtitle: String
     var animated = true
     var interactive = false
+    var cap: CapTone? = nil
 
     @State private var drag: CGSize = .zero
     @State private var appeared = false
     @ObservedObject private var motion = TiltMotion.shared
 
     private var shape: FlaconShape { FlaconShape(rawValue: Int(seed % UInt64(FlaconShape.allCases.count))) ?? .column }
-    private var cap: CapStyle { CapStyle(rawValue: Int((seed >> 7) % UInt64(CapStyle.allCases.count))) ?? .block }
+    private var capStyle: CapStyle { CapStyle(rawValue: Int((seed >> 7) % UInt64(CapStyle.allCases.count))) ?? .block }
     private var fill: Double { 0.58 + Double((seed >> 13) % 28) / 100 }
 
     var body: some View {
@@ -102,8 +106,8 @@ struct FlaconView: View {
     private func canvas(time: TimeInterval) -> some View {
         let tilt = Double(drag.width) / 150 + (interactive ? motion.roll * 1.2 : 0)
         return Canvas { ctx, size in
-            FlaconPainter(size: size, shape: shape, cap: cap, fill: fill, liquid: liquid,
-                          time: animated ? time : 0, tilt: max(-1, min(1, tilt)), seed: seed).draw(in: &ctx)
+            FlaconPainter(size: size, shape: shape, cap: capStyle, fill: fill, liquid: liquid,
+                          time: animated ? time : 0, tilt: max(-1, min(1, tilt)), seed: seed, tone: cap ?? .gold).draw(in: &ctx)
         } symbols: {
             label.tag(0)
         }
@@ -139,6 +143,7 @@ private struct FlaconPainter {
     let time: TimeInterval
     let tilt: Double
     let seed: UInt64
+    var tone: CapTone = .gold
 
     var w: CGFloat { size.width }
     var h: CGFloat { size.height }
@@ -416,14 +421,21 @@ private struct FlaconPainter {
     }
 
     var metal: Gradient {
-        Gradient(stops: [
-            .init(color: Color(red: 0.50, green: 0.36, blue: 0.20), location: 0),
-            .init(color: Color(red: 0.98, green: 0.88, blue: 0.66), location: 0.22),
-            .init(color: Color(red: 0.78, green: 0.58, blue: 0.33), location: 0.45),
-            .init(color: Color(red: 1.0, green: 0.94, blue: 0.80), location: 0.62),
-            .init(color: Color(red: 0.62, green: 0.45, blue: 0.24), location: 0.85),
-            .init(color: Color(red: 0.42, green: 0.30, blue: 0.16), location: 1),
-        ])
+        func stops(_ dark: Color, _ light: Color, _ mid: Color) -> Gradient {
+            Gradient(stops: [.init(color: dark, location: 0), .init(color: light, location: 0.22), .init(color: mid, location: 0.45),
+                             .init(color: light.opacity(0.95), location: 0.62), .init(color: mid, location: 0.85), .init(color: dark, location: 1)])
+        }
+        switch tone {
+        case .gold:
+            return stops(Color(red: 0.45, green: 0.32, blue: 0.17), Color(red: 0.99, green: 0.90, blue: 0.70), Color(red: 0.76, green: 0.57, blue: 0.32))
+        case .silver:
+            return stops(Color(white: 0.42), Color(white: 0.97), Color(white: 0.70))
+        case .black:
+            return stops(Color(white: 0.04), Color(white: 0.38), Color(white: 0.12))
+        case .tinted(let r, let g, let b):
+            let c = Color(red: r, green: g, blue: b)
+            return stops(c.opacity(0.55), Color(red: min(1, r + 0.35), green: min(1, g + 0.35), blue: min(1, b + 0.35)), c)
+        }
     }
 
     private func drawNeck(_ ctx: inout GraphicsContext, _ r: CGRect) -> CGRect {
@@ -444,7 +456,7 @@ private struct FlaconPainter {
         func topEllipse(_ c: CGRect, _ ratio: CGFloat = 0.22) {
             let e = CGRect(x: c.minX, y: c.minY - c.width * ratio / 2, width: c.width, height: c.width * ratio)
             ctx.fill(Path(ellipseIn: e), with: .linearGradient(
-                Gradient(colors: [Color(red: 1, green: 0.95, blue: 0.84), Color(red: 0.72, green: 0.54, blue: 0.30)]),
+                metal,
                 startPoint: CGPoint(x: e.minX, y: e.minY), endPoint: CGPoint(x: e.maxX, y: e.maxY)))
         }
         switch cap {
@@ -458,7 +470,7 @@ private struct FlaconPainter {
             let d = neck.width * 1.9
             let c = CGRect(x: neck.midX - d / 2 + shift, y: neck.minY - d * 0.95, width: d, height: d)
             ctx.fill(Path(ellipseIn: c), with: .radialGradient(
-                Gradient(colors: [Color(red: 1, green: 0.96, blue: 0.86), Color(red: 0.82, green: 0.62, blue: 0.36), Color(red: 0.36, green: 0.25, blue: 0.13)]),
+                Gradient(colors: [metal.stops[1].color, metal.stops[2].color, metal.stops[0].color]),
                 center: CGPoint(x: c.minX + c.width * (0.35 - CGFloat(tilt) * 0.1), y: c.minY + c.height * 0.3), startRadius: 0, endRadius: d * 0.8))
             ctx.fill(Path(ellipseIn: CGRect(x: c.minX + d * 0.22, y: c.minY + d * 0.14, width: d * 0.2, height: d * 0.12)), with: .color(.white.opacity(0.55)))
         case .cylinder:

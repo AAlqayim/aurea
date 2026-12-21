@@ -39,6 +39,7 @@ struct RootView: View {
                         screen(for: t)
                             .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
                     }
+                    .modifier(TabEntrance(active: tab == t))
                     .tag(t)
                     .toolbar(.hidden, for: .tabBar)
                 }
@@ -169,5 +170,22 @@ extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
     }
     public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         viewControllers.count > 1
+    }
+}
+
+
+/// Each tab fades and settles in when you switch to it, instead of cutting.
+struct TabEntrance: ViewModifier {
+    let active: Bool
+    @State private var shown = true
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown ? 0 : 6)
+            .onChange(of: active) { _, isActive in
+                guard isActive else { return }
+                shown = false
+                withAnimation(.smooth(duration: 0.32)) { shown = true }
+            }
     }
 }

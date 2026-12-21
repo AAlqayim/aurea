@@ -1,5 +1,6 @@
 import SwiftUI
 import ImageIO
+import UIKit
 
 // MARK: - Loader shared by every perfume page
 
@@ -9,8 +10,13 @@ final class CommunityModel {
     enum State<T> { case idle, loading, ready(T), missing, failed(String) }
 
     var links: CommunityLinksFound?
-    /// Dominant colour of the real bottle photo, used to tint Aurae's own bottle artwork.
-    var bottleTint: Color?
+    /// Colours read from the real bottle photo, used to tint Aurae's own bottle artwork.
+    var palette: BottlePalette?
+    var bottleTint: Color? { palette?.color }
+    /// The photo that actually loaded (several sizes are tried), or nil when none exists.
+    var photoData: Data?
+    var photoURLFound: URL?
+    var photoChecked = false
     var votesLoading = false
     var fragrantica: State<FragranticaData> = .idle
     var parfumo: State<ParfumoData> = .idle
@@ -25,12 +31,35 @@ final class CommunityModel {
         if case .ready(let p) = parfumo { return p.year }
         return nil
     }
-    var photo: URL? {
-        if case .ready(let f) = fragrantica, let p = f.photo, !p.contains("/o.") { return URL(string: p) }
-        if let f = links?.fragrantica, let id = WebPerfume(fragranticaURL: f)?.fragranticaID {
-            return URL(string: "https://fimgs.net/mdimg/perfume-thumbs/375x500.\(id).jpg")
+    var photo: URL? { photoURLFound }
+
+    private var photoCandidates: [URL] {
+        guard let f = links?.fragrantica, let id = WebPerfume(fragranticaURL: f)?.fragranticaID else { return [] }
+        return ["https://fimgs.net/mdimg/perfume-thumbs/375x500.\(id).jpg",
+                "https://fimgs.net/mdimg/perfume/375x500.\(id).jpg",
+                "https://fimgs.net/mdimg/perfume-thumbs/dark-375x500.\(id).jpg",
+                "https://fimgs.net/mdimg/perfume-thumbs/240x320.\(id).jpg"].compactMap(URL.init(string:))
+    }
+
+    /// Tries each photo size until one returns a real image; reads the bottle's colours from it.
+    func loadPhoto(name: String, house: String) async {
+        guard !photoChecked else { return }
+        photoChecked = true
+        for u in photoCandidates {
+            var req = URLRequest(url: u)
+            req.setValue("https://www.fragrantica.com/", forHTTPHeaderField: "Referer")
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  (resp as? HTTPURLResponse)?.statusCode == 200, data.count > 3000,
+                  UIImage(data: data) != nil else { continue }
+            let pal = PaletteReader.read(data)
+            withAnimation(.smooth(duration: 0.8)) {
+                photoData = data
+                photoURLFound = u
+                if let pal { palette = pal }
+            }
+            if let pal { PaletteStore.set(pal, name, house) }
+            return
         }
-        return nil
     }
     var accordNames: [String] {
         if case .ready(let f) = fragrantica, !f.accords.isEmpty { return f.accords.map(\.name) }
@@ -43,6 +72,7 @@ final class CommunityModel {
     func load(name: String, house: String, known: CommunityLinksFound? = nil) async {
         guard !started else { return }
         started = true
+        if palette == nil { palette = PaletteStore.get(name, house) }
         fragrantica = .loading
         parfumo = .loading
         var l = known ?? CommunityLinksFound()
@@ -54,7 +84,8 @@ final class CommunityModel {
         withAnimation(Theme.spring) { links = l }
         async let f: Void = loadFragrantica(l.fragrantica)
         async let p: Void = loadParfumo(l.parfumo)
-        _ = await (f, p)
+        async let ph: Void = loadPhoto(name: name, house: house)
+        _ = await (f, p, ph)
     }
 
     func retry(name: String, house: String) async {
@@ -67,23 +98,15 @@ final class CommunityModel {
         do {
             let d = try await withTimeout(30) { try await CommunityService.shared.fragrantica(url) }
             withAnimation(Theme.spring) { fragrantica = .ready(d) }
-            async let tint: Void = loadTint()
             if !d.hasPerformance {
                 votesLoading = true
                 let full = await CommunityService.shared.fragranticaVotes(d)
                 votesLoading = false
                 withAnimation(.smooth(duration: 0.5)) { fragrantica = .ready(full) }
             }
-            await tint
         } catch {
             withAnimation(Theme.spring) { fragrantica = .failed(error.localizedDescription) }
         }
-    }
-
-    private func loadTint() async {
-        guard bottleTint == nil, let u = photo, let (data, _) = try? await URLSession.shared.data(from: u),
-              let c = BottleTint.dominant(data) else { return }
-        withAnimation(.smooth(duration: 1.0)) { bottleTint = c }
     }
 
     private func loadParfumo(_ url: String?) async {
@@ -121,9 +144,9 @@ struct CommunityPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
-            if let photo = model.photo {
-                RealBottle(url: photo, source: model.links?.fragrantica) { open = $0 }
-                    .transition(.opacity)
+            if let photo = model.photo, let data = model.photoData, let ui = UIImage(data: data) {
+                RealBottle(url: photo, image: Image(uiImage: ui), source: model.links?.fragrantica) { open = $0 }
+                    .transition(.opacity.combined(with: .offset(y: 12)))
             }
             VStack(alignment: .leading, spacing: 16) {
                 SectionTitle("Community verdict", caption: "What thousands of wearers think")
@@ -351,46 +374,28 @@ struct AccordLine: View {
 /// Fragrantica's bottle photo, shown as a credited reference of what the real bottle looks like.
 struct RealBottle: View {
     let url: URL
+    let image: Image
     let source: String?
     let onOpen: (URL) -> Void
     @State private var viewer = false
-    @State private var loaded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionTitle("The real bottle", caption: "Product photo for reference")
             Button { viewer = true } label: {
-                ZStack {
-                    // Soft studio backdrop so a white product shot sits naturally in a dark app.
+                ZStack(alignment: .bottomTrailing) {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(RadialGradient(colors: [Color(white: 0.98), Color(white: 0.88)], center: .center, startRadius: 10, endRadius: 260))
-                    AsyncImage(url: url, transaction: Transaction(animation: .smooth(duration: 0.5))) { phase in
-                        switch phase {
-                        case .success(let img):
-                            img.resizable().scaledToFit()
-                                .padding(.vertical, 18)
-                                .shadow(color: .black.opacity(0.18), radius: 12, y: 10)
-                                .onAppear { loaded = true }
-                                .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                        case .failure:
-                            Label("Photo unavailable", systemImage: "photo").font(Theme.label(13)).foregroundStyle(.gray)
-                        default:
-                            ProgressView().tint(.gray)
-                        }
-                    }
-                    VStack {
-                        Spacer()
-                        HStack {
-                            Spacer()
-                            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.black.opacity(0.55))
-                                .padding(8)
-                                .background(.white.opacity(0.7), in: Circle())
-                                .opacity(loaded ? 1 : 0)
-                        }
-                    }
-                    .padding(10)
+                        .fill(RadialGradient(colors: [Color(white: 0.985), Color(white: 0.9)], center: .center, startRadius: 10, endRadius: 260))
+                    image.resizable().scaledToFit()
+                        .padding(.vertical, 18)
+                        .shadow(color: .black.opacity(0.18), radius: 12, y: 10)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.black.opacity(0.55))
+                        .padding(8)
+                        .background(.white.opacity(0.75), in: Circle())
+                        .padding(10)
                 }
                 .frame(height: 300)
             }
@@ -484,6 +489,7 @@ struct WebPerfumeView: View {
     @State private var model = CommunityModel()
 
     private var liquid: [Color] {
+        if let p = model.palette { return p.liquid }
         let a = model.accordNames.prefix(3).map { Theme.color(forAccord: $0.capitalized) }
         return a.isEmpty ? [Theme.gold, Theme.copper] : a
     }
@@ -491,11 +497,12 @@ struct WebPerfumeView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 32) {
-                FlaconView(seed: perfume.id.stableSeed, liquid: liquid, title: perfume.name, subtitle: perfume.house, interactive: true)
+                FlaconView(seed: perfume.id.stableSeed, liquid: liquid, title: perfume.name, subtitle: perfume.house,
+                           interactive: true, cap: model.palette?.cap)
                     .frame(height: 300)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 8)
-                    .animation(.smooth(duration: 0.8), value: liquid.count)
+                    .animation(.smooth(duration: 0.8), value: model.palette)
 
                 VStack(alignment: .leading, spacing: 14) {
                     NavigationLink(value: Route.liveHouse(perfume.house)) {
@@ -704,33 +711,111 @@ private struct Spectrum: View {
     }
 }
 
-// MARK: - Bottle colour from the photo
+// MARK: - Bottle colours from the photo
 
-enum BottleTint {
-    /// Average colour of the photo's centre, skipping the white/grey background and pure blacks.
-    static func dominant(_ data: Data) -> Color? {
-        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
-              let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
-        let w = 24, h = 32
-        var px = [UInt8](repeating: 0, count: w * h * 4)
-        guard let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
-        var r = 0.0, g = 0.0, b = 0.0, n = 0.0
-        for y in 6..<(h - 4) {
-            for x in 5..<(w - 5) {
-                let i = (y * w + x) * 4
-                let R = Double(px[i]) / 255, G = Double(px[i + 1]) / 255, B = Double(px[i + 2]) / 255
-                let mx = max(R, G, B), mn = min(R, G, B)
-                let sat = mx == 0 ? 0 : (mx - mn) / mx
-                if mx > 0.9 && sat < 0.12 { continue }     // white background
-                if mx < 0.06 { continue }                  // deep shadow
-                let weight = 0.3 + sat * 2                 // favour coloured glass/liquid
-                r += R * weight; g += G * weight; b += B * weight; n += weight
-            }
-        }
-        guard n > 0 else { return nil }
-        return Color(red: r / n, green: g / n, blue: b / n)
+/// Cap finish read from the photo (colour only; the bottle shapes stay Aurae's own).
+enum CapTone: Codable, Hashable {
+    case gold, silver, black, tinted(r: Double, g: Double, b: Double)
+}
+
+struct BottlePalette: Codable, Hashable {
+    var r: Double, g: Double, b: Double
+    var cap: CapTone
+    var clear: Bool
+    var color: Color { Color(red: r, green: g, blue: b) }
+    /// Liquid gradient: the bottle's colour, a touch lighter at the surface and deeper at the base.
+    var liquid: [Color] {
+        [Color(red: min(1, r * 1.15 + 0.04), green: min(1, g * 1.15 + 0.04), blue: min(1, b * 1.15 + 0.04)),
+         Color(red: r * 0.8, green: g * 0.8, blue: b * 0.8)]
     }
 }
 
+/// Remembers each perfume's palette so lists and cards use the same colours as its page.
+enum PaletteStore {
+    private static let key = "aurae.palettes.v1"
+    private static var memory: [String: BottlePalette] = {
+        guard let d = UserDefaults.standard.data(forKey: key),
+              let v = try? JSONDecoder().decode([String: BottlePalette].self, from: d) else { return [:] }
+        return v
+    }()
+    static func get(_ name: String, _ house: String) -> BottlePalette? { memory[Normal.key(name, house)] }
+    static func set(_ p: BottlePalette, _ name: String, _ house: String) {
+        memory[Normal.key(name, house)] = p
+        if let d = try? JSONEncoder().encode(memory) { UserDefaults.standard.set(d, forKey: key) }
+    }
+}
+
+enum PaletteReader {
+    private struct Px { let r, g, b: Double; let x, y: Int
+        var mx: Double { max(r, g, b) }
+        var mn: Double { min(r, g, b) }
+        var sat: Double { mx == 0 ? 0 : (mx - mn) / mx }
+        var lum: Double { 0.2126 * r + 0.7152 * g + 0.0722 * b }
+        var hue: Double {
+            let d = mx - mn
+            guard d > 0.0001 else { return 0 }
+            var h: Double
+            if mx == r { h = (g - b) / d } else if mx == g { h = (b - r) / d + 2 } else { h = (r - g) / d + 4 }
+            h *= 60
+            return h < 0 ? h + 360 : h
+        }
+    }
+
+    static func read(_ data: Data) -> BottlePalette? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+        let w = 48, h = 64
+        var raw = [UInt8](repeating: 0, count: w * h * 4)
+        guard let ctx = CGContext(data: &raw, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var px: [Px] = []
+        for y in 0..<h { for x in 0..<w {
+            let i = (y * w + x) * 4
+            px.append(Px(r: Double(raw[i]) / 255, g: Double(raw[i + 1]) / 255, b: Double(raw[i + 2]) / 255, x: x, y: h - 1 - y))
+        } }
+        // Background = average of the border.
+        let border = px.filter { $0.x < 2 || $0.x >= w - 2 || $0.y < 2 || $0.y >= h - 2 }
+        let bg = (border.map(\.r).reduce(0, +) / Double(border.count),
+                  border.map(\.g).reduce(0, +) / Double(border.count),
+                  border.map(\.b).reduce(0, +) / Double(border.count))
+        func dist(_ p: Px) -> Double { abs(p.r - bg.0) + abs(p.g - bg.1) + abs(p.b - bg.2) }
+        let object = px.filter { dist($0) > 0.22 }
+        guard object.count > 40 else { return nil }
+
+        // The bottle's top ~22% is usually the cap; the rest is glass and juice.
+        let top = object.map(\.y).min() ?? 0, bottom = object.map(\.y).max() ?? h
+        let capLine = top + Int(Double(bottom - top) * 0.22)
+        let capPx = object.filter { $0.y <= capLine }
+        let bodyPx = object.filter { $0.y > capLine }
+
+        // Dominant hue among the body's coloured pixels.
+        let coloured = bodyPx.filter { $0.sat > 0.18 && $0.mx > 0.12 }
+        var r = 0.0, g = 0.0, b = 0.0, clear = false
+        if coloured.count > bodyPx.count / 6 {
+            var bins = [Double](repeating: 0, count: 18)
+            for p in coloured { bins[min(17, Int(p.hue / 20))] += p.sat }
+            let best = bins.indices.max { bins[$0] < bins[$1] } ?? 0
+            let pick = coloured.filter { abs(Int($0.hue / 20) - best) <= 1 || abs(Int($0.hue / 20) - best) == 17 }
+            let n = Double(max(1, pick.count))
+            r = pick.map(\.r).reduce(0, +) / n; g = pick.map(\.g).reduce(0, +) / n; b = pick.map(\.b).reduce(0, +) / n
+        } else {
+            // Clear or neutral glass: take the body's average, which reads as smoke, black or crystal.
+            let n = Double(max(1, bodyPx.count))
+            r = bodyPx.map(\.r).reduce(0, +) / n; g = bodyPx.map(\.g).reduce(0, +) / n; b = bodyPx.map(\.b).reduce(0, +) / n
+            clear = (r + g + b) / 3 > 0.55
+        }
+
+        var cap: CapTone = .gold
+        if !capPx.isEmpty {
+            let n = Double(capPx.count)
+            let cr = capPx.map(\.r).reduce(0, +) / n, cg = capPx.map(\.g).reduce(0, +) / n, cb = capPx.map(\.b).reduce(0, +) / n
+            let probe = Px(r: cr, g: cg, b: cb, x: 0, y: 0)
+            if probe.lum < 0.22 { cap = .black }
+            else if probe.sat < 0.16 { cap = .silver }
+            else if (25...60).contains(probe.hue) { cap = .gold }
+            else { cap = .tinted(r: cr, g: cg, b: cb) }
+        }
+        return BottlePalette(r: r, g: g, b: b, cap: cap, clear: clear)
+    }
+}

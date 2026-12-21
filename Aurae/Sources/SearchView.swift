@@ -28,7 +28,10 @@ struct SearchHit: Identifiable, Hashable {
         local?.gender ?? web?.gender
     }
 
+    var palette: BottlePalette? { PaletteStore.get(name, house) }
+
     var liquid: [Color] {
+        if let p = palette { return p.liquid }
         if let local { return Theme.gradient(for: local) }
         if let f = scento?.family { return [Theme.color(forScentoFamily: f), Theme.copper] }
         return [Theme.gold, Theme.copper]
@@ -81,12 +84,14 @@ final class SearchModel {
         scentoLoading = true
         webLoading = q.count >= 3
         async let scento: [ScentoRef] = (try? await ScentoAPI.shared.search(q, kind: "any").detail.matches) ?? []
-        async let web: [WebPerfume] = q.count >= 3 ? await CommunityService.shared.webSearch(q) : []
+        async let web: [WebPerfume] = q.count >= 3 ? await { try? await Task.sleep(for: .milliseconds(450)); return Task.isCancelled ? [] : await CommunityService.shared.webSearch(q) }() : []
 
         let s = await scento
         guard !Task.isCancelled, current == q else { return }
         scentoLoading = false
         merge(local: [], scento: s, web: [], query: q, reset: false)
+        try? await Task.sleep(for: .milliseconds(450))
+        guard !Task.isCancelled, current == q else { webLoading = false; return }
 
         let w = await web
         guard !Task.isCancelled, current == q else { return }
@@ -170,6 +175,7 @@ struct SearchView: View {
     @State private var showNoteFinder = false
     @State private var showSimilarPicker = false
     @State private var path: Route?
+    @State private var pendingRoute: Route?
     @Environment(UserStore.self) private var store
     @FocusState private var focused: Bool
 
@@ -195,10 +201,16 @@ struct SearchView: View {
         .sheet(isPresented: $showNoteFinder) {
             NoteFinderSheet().presentationCornerRadius(28)
         }
-        .sheet(isPresented: $showSimilarPicker) {
+        .sheet(isPresented: $showSimilarPicker, onDismiss: {
+            if let p = pendingRoute { pendingRoute = nil; path = p }
+        }) {
             SimilarPicker { hit in
+                if let w = hit.web {
+                    CommunityCache.set("links|" + Normal.key(hit.name, hit.house),
+                                       CommunityLinksFound(fragrantica: w.fragrantica, parfumo: w.parfumo))
+                }
+                pendingRoute = .similar(hit.name, hit.house)
                 showSimilarPicker = false
-                path = .similar(hit.name, hit.house)
             }
             .presentationCornerRadius(28)
         }
@@ -262,7 +274,8 @@ struct SearchView: View {
                             ForEach(recentlyViewed, id: \.0) { id, route, name, house in
                                 NavigationLink(value: route) {
                                     VStack(alignment: .leading, spacing: 8) {
-                                        FlaconView(seed: id.stableSeed, liquid: [Theme.gold, Theme.copper], title: name, subtitle: house, animated: false)
+                                        FlaconView(seed: id.stableSeed, liquid: PaletteStore.get(name, house)?.liquid ?? [Theme.gold, Theme.copper],
+                                                   title: name, subtitle: house, animated: false, cap: PaletteStore.get(name, house)?.cap)
                                             .frame(width: 60, height: 86)
                                             .frame(maxWidth: .infinity)
                                         Text(name).font(Theme.label(13, .medium)).foregroundStyle(Theme.cream).lineLimit(1)
@@ -426,7 +439,7 @@ struct HitRow: View {
     let hit: SearchHit
     var body: some View {
         HStack(spacing: 14) {
-            FlaconView(seed: hit.id.stableSeed, liquid: hit.liquid, title: hit.name, subtitle: hit.house, animated: false)
+            FlaconView(seed: hit.id.stableSeed, liquid: hit.liquid, title: hit.name, subtitle: hit.house, animated: false, cap: hit.palette?.cap)
                 .frame(width: 40, height: 58)
             VStack(alignment: .leading, spacing: 3) {
                 Text(hit.name).font(Theme.label(16, .medium)).foregroundStyle(Theme.cream).lineLimit(1)
@@ -450,7 +463,7 @@ struct HitPreview: View {
     let hit: SearchHit
     var body: some View {
         VStack(spacing: 14) {
-            FlaconView(seed: hit.id.stableSeed, liquid: hit.liquid, title: hit.name, subtitle: hit.house, animated: false)
+            FlaconView(seed: hit.id.stableSeed, liquid: hit.liquid, title: hit.name, subtitle: hit.house, animated: false, cap: hit.palette?.cap)
                 .frame(height: 200)
             Text(hit.house.uppercased()).font(Theme.eyebrow).tracking(2).foregroundStyle(Theme.gold)
             Text(hit.name).font(Theme.display(26)).foregroundStyle(Theme.cream).multilineTextAlignment(.center)

@@ -225,6 +225,38 @@ actor CommunityService {
 
     /// Finds Fragrantica and Parfumo perfume pages for a free-text query.
     func webSearch(_ query: String, page: Int = 0) async -> [WebPerfume] {
+        let cacheKey = "web|\(Normal.words(query))|\(page)"
+        if let c = CommunityCache.get(cacheKey, [WebPerfume].self), !c.isEmpty { return c }
+        var result = await searchEngines(query, page: page)
+        // Fragrantica's own search, when the engines found little.
+        if page == 0 && result.filter({ $0.fragrantica != nil }).count < 3 {
+            for p in await fragranticaSiteSearch(query) where !result.contains(where: { $0.id == p.id }) {
+                result.append(p)
+            }
+        }
+        // Remember each perfume's pages so its detail view doesn't need to search again.
+        for p in result where p.fragrantica != nil || p.parfumo != nil {
+            let k = "links|" + Normal.key(p.name, p.house)
+            if CommunityCache.get(k, CommunityLinksFound.self) == nil {
+                CommunityCache.set(k, CommunityLinksFound(fragrantica: p.fragrantica, parfumo: p.parfumo))
+            }
+        }
+        if !result.isEmpty { CommunityCache.set(cacheKey, result) }
+        return result
+    }
+
+    /// Fragrantica's search page renders its results with scripts, so it's read through the browser.
+    private func fragranticaSiteSearch(_ query: String) async -> [WebPerfume] {
+        var c = URLComponents(string: "https://www.fragrantica.com/search/")!
+        c.queryItems = [URLQueryItem(name: "query", value: query)]
+        guard let u = c.url else { return [] }
+        let js = #"(() => { const l = [...document.querySelectorAll('a[href*="/perfume/"]')].map(a => a.href).filter(h => /\/perfume\/[^/]+\/[^/]+-\d+\.html/.test(h)); return l.length ? JSON.stringify([...new Set(l)].slice(0, 30)) : ''; })()"#
+        guard let json = await BrowserLoader.shared.rendered(u, js: js, seconds: 10),
+              let urls = try? JSONDecoder().decode([String].self, from: Data(json.utf8)) else { return [] }
+        return urls.compactMap(WebPerfume.init(fragranticaURL:))
+    }
+
+    private func searchEngines(_ query: String, page: Int) async -> [WebPerfume] {
         let ddgOffset = page == 0 ? "" : "&s=\(page * 30)&dc=\(page * 30 + 1)"
         let bingOffset = page == 0 ? "" : "&first=\(page * 10 + 1)"
         // Separate queries per site return far more perfumes than one combined query.
@@ -253,7 +285,13 @@ actor CommunityService {
         guard let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let url = URL(string: base + enc + suffix),
               let html = try? await html(url, allowBrowser: false) else { return [] }
-        let decoded = (html.removingPercentEncoding ?? html) + html
+        var decoded = (html.removingPercentEncoding ?? html) + html
+        // Bing wraps results as /ck/a?...&u=a1<base64url>; decode those into real URLs.
+        for m in html.matches(of: /[?&]u=a1([A-Za-z0-9_\-]+)/) {
+            var b64 = String(m.1).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+            while b64.count % 4 != 0 { b64 += "=" }
+            if let d = Data(base64Encoded: b64), let u = String(data: d, encoding: .utf8) { decoded += "\n" + u }
+        }
         var found: [WebPerfume] = []
         var seen = Set<String>()
         func gender(near r: Range<String.Index>) -> String? {
