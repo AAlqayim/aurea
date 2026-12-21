@@ -122,11 +122,12 @@ struct FlaconView: View {
                 .opacity(0.8)
             Text(title)
                 .font(.system(size: 12, weight: .semibold, design: .serif))
-                .lineLimit(2)
+                .lineLimit(3)
                 .multilineTextAlignment(.center)
                 .minimumScaleFactor(0.55)
         }
         .foregroundStyle(Color(red: 0.24, green: 0.17, blue: 0.08))
+        .fixedSize(horizontal: false, vertical: true)
         .frame(width: 86)
     }
 }
@@ -357,9 +358,15 @@ private struct FlaconPainter {
     }
 
     private func drawLabel(_ ctx: inout GraphicsContext, _ r: CGRect) {
-        let pw = min(r.width * 0.64, 104)
-        let ph = min(r.height * 0.24, 46)
-        let plate = CGRect(x: r.midX - pw / 2, y: r.minY + r.height * 0.40, width: pw, height: ph)
+        // The plate is sized to its text, then the whole label is scaled down only if it won't fit the glass.
+        let sym = ctx.resolveSymbol(id: 0)
+        let text = sym?.size ?? CGSize(width: 86, height: 30)
+        let padX: CGFloat = 9, padY: CGFloat = 6
+        let natural = CGSize(width: text.width + padX * 2, height: text.height + padY * 2)
+        let maxW = r.width * 0.70, maxH = r.height * 0.42
+        let scale = min(1, maxW / natural.width, maxH / natural.height)
+        let pw = natural.width * scale, ph = natural.height * scale
+        let plate = CGRect(x: r.midX - pw / 2, y: r.minY + r.height * 0.52 - ph / 2, width: pw, height: ph)
         let path = Path(roundedRect: plate, cornerRadius: 2.5)
         ctx.drawLayer { l in
             l.addFilter(.shadow(color: .black.opacity(0.45), radius: 3, x: 0, y: 2))
@@ -374,9 +381,8 @@ private struct FlaconPainter {
         }
         ctx.stroke(path, with: .color(.black.opacity(0.25)), lineWidth: 0.5)
         ctx.stroke(Path(roundedRect: plate.insetBy(dx: 2.5, dy: 2.5), cornerRadius: 1.5), with: .color(Color(red: 0.45, green: 0.32, blue: 0.15).opacity(0.5)), lineWidth: 0.5)
-        if let sym = ctx.resolveSymbol(id: 0) {
+        if let sym {
             var lc = ctx
-            let scale = min(1, pw / 92)
             lc.translateBy(x: plate.midX, y: plate.midY)
             lc.scaleBy(x: scale, y: scale)
             lc.draw(sym, at: .zero, anchor: .center)
