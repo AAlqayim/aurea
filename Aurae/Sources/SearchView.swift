@@ -84,7 +84,8 @@ struct SearchView: View {
     }
 
     var body: some View {
-        ScrollView {
+        let results = self.results
+        return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Search").font(Theme.display(34)).foregroundStyle(Theme.cream).padding(.horizontal, 20)
                 searchBar
@@ -131,12 +132,9 @@ struct SearchView: View {
                 .padding(.horizontal, 20)
 
                 LazyVStack(spacing: 10) {
-                    ForEach(Array(results.enumerated()), id: \.element.id) { i, p in
+                    ForEach(results) { p in
                         PerfumeRow(perfume: p)
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
-                            .scrollTransition(.animated, axis: .vertical) { content, phase in
-                                content.opacity(phase.isIdentity ? 1 : 0.4).scaleEffect(phase.isIdentity ? 1 : 0.96)
-                            }
+                            .transition(.opacity)
                     }
                 }
                 .padding(.horizontal, 20)
@@ -146,8 +144,7 @@ struct SearchView: View {
                 TabBarSpacer()
             }
             .padding(.top, 8)
-            .animation(Theme.spring, value: results.map(\.id))
-            .animation(Theme.spring, value: query)
+            .animation(Theme.spring, value: results.count)
         }
         .scrollDismissesKeyboard(.immediately)
         .background(AmbientBackground())

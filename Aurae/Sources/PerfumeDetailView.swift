@@ -45,6 +45,7 @@ struct PerfumeDetailView: View {
                     }
                 }
 
+                FragranticaSummary(id: p.id, name: p.name, house: catalog.brandName(p))
                 CommunityLinks(name: p.name, house: catalog.brandName(p))
                 section("Your votes", subtitle: "How it performs on you") { VotesPanel(perfumeId: p.id) }
                 section("When to wear") { WearPanel(perfumeId: p.id) }
@@ -86,8 +87,8 @@ struct PerfumeDetailView: View {
             ForEach(0..<8, id: \.self) { i in
                 FloatingParticle(color: colors[i % colors.count], index: i)
             }
-            BottleView(perfume: p)
-                .frame(height: 280)
+            BottleView(perfume: p, interactive: true)
+                .frame(height: 300)
                 .visualEffect { content, geo in
                     let y = geo.frame(in: .scrollView).minY
                     return content
@@ -293,7 +294,6 @@ struct FloatingParticle: View {
         Circle()
             .fill(color.opacity(0.6))
             .frame(width: CGFloat(4 + index % 4 * 3))
-            .blur(radius: 1)
             .offset(x: CGFloat(cos(seed * 1.7) * 140), y: up ? CGFloat(-160 + sin(seed) * 40) : CGFloat(120 + sin(seed * 2) * 30))
             .opacity(up ? 0 : 0.9)
             .onAppear {

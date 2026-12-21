@@ -5,6 +5,11 @@ struct AuraeApp: App {
     @State private var store = UserStore()
     @State private var showSplash = true
 
+    init() {
+        // The app draws its own floating tab bar.
+        UITabBar.appearance().isHidden = true
+    }
+
     var body: some Scene {
         WindowGroup {
             ZStack {

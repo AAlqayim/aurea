@@ -187,8 +187,8 @@ struct LivePerfumeView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
-            LiveBottle(name: ref.name, house: ref.house, family: ref.family)
-                .frame(height: 240)
+            LiveBottle(name: ref.name, house: ref.house, family: ref.family, interactive: true)
+                .frame(height: 260)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 10)
             if !ref.house.isEmpty {
@@ -292,6 +292,7 @@ struct LivePerfumeView: View {
                 block("When it shines") { WearsRow(wears: wears) }
             }
 
+            FragranticaSummary(id: userId, name: ref.name, house: ref.house)
             CommunityLinks(name: ref.name, house: ref.house)
 
             block("Your votes", subtitle: "How it performs on you") { VotesPanel(perfumeId: userId) }
@@ -458,39 +459,17 @@ struct WearsRow: View {
     private func has(_ list: [String]?, _ v: String) -> Bool { list?.contains { $0.lowercased() == v } ?? false }
 }
 
-/// Procedural bottle for live perfumes, coloured by Scento family.
+/// Live perfumes use the same flacon, tinted by their Scento family.
 struct LiveBottle: View {
     let name: String
     let house: String
     let family: String
-    @State private var float = false
+    var animated = true
+    var interactive = false
     var body: some View {
         let c = Theme.color(forScentoFamily: family)
-        let seed = (name + house).stableSeed
-        VStack(spacing: 0) {
-            RoundedRectangle(cornerRadius: 5)
-                .fill(LinearGradient(colors: [Theme.gold, Theme.copper, Theme.gold.opacity(0.7)], startPoint: .leading, endPoint: .trailing))
-                .frame(width: 54, height: 34)
-            Rectangle().fill(.white.opacity(0.25)).frame(width: 26, height: 12)
-            ZStack {
-                RoundedRectangle(cornerRadius: seed % 2 == 0 ? 22 : 60, style: .continuous)
-                    .fill(LinearGradient(colors: [c.opacity(0.9), c.opacity(0.55)], startPoint: .top, endPoint: .bottom))
-                RoundedRectangle(cornerRadius: seed % 2 == 0 ? 22 : 60, style: .continuous)
-                    .fill(LinearGradient(colors: [.white.opacity(0.35), .clear, .black.opacity(0.2)], startPoint: .leading, endPoint: .trailing))
-                VStack(spacing: 2) {
-                    Text(house.uppercased()).font(.system(size: 8, weight: .semibold)).tracking(1.2).lineLimit(1)
-                    Text(name).font(.system(size: 14, weight: .semibold, design: .serif)).lineLimit(2).multilineTextAlignment(.center)
-                }
-                .foregroundStyle(.black.opacity(0.72))
-                .padding(6)
-                .frame(width: 110)
-                .background(.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 4))
-            }
-            .frame(width: 150, height: 170)
-        }
-        .shadow(color: c.opacity(0.45), radius: 24, y: 14)
-        .offset(y: float ? -5 : 5)
-        .onAppear { withAnimation(.easeInOut(duration: 3).repeatForever(autoreverses: true)) { float = true } }
+        FlaconView(seed: (name + house).stableSeed, liquid: [c, c.opacity(0.75), Theme.copper.opacity(0.8)],
+                   title: name, subtitle: house, animated: animated, interactive: interactive)
     }
 }
 
@@ -534,8 +513,8 @@ struct LiveCard: View {
             VStack(alignment: .leading, spacing: 10) {
                 ZStack {
                     RadialGradient(colors: [Theme.color(forScentoFamily: ref.family).opacity(0.35), .clear], center: .center, startRadius: 4, endRadius: width * 0.7)
-                    LiveBottle(name: ref.name, house: ref.house, family: ref.family)
-                        .scaleEffect(width / 260)
+                    LiveBottle(name: ref.name, house: ref.house, family: ref.family, animated: false)
+                        .frame(height: width * 0.95)
                 }
                 .frame(width: width, height: width * 1.12)
                 .clipped()

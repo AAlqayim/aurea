@@ -30,13 +30,17 @@ struct RootView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            ForEach(Tab.allCases) { t in
-                NavigationStack(path: binding(for: t)) {
-                    screen(for: t)
-                        .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
+            // A system TabView only renders the visible tab (keeping the others' state),
+            // so hidden tabs no longer run their animations in the background.
+            TabView(selection: $tab) {
+                ForEach(Tab.allCases) { t in
+                    NavigationStack(path: binding(for: t)) {
+                        screen(for: t)
+                            .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
+                    }
+                    .tag(t)
+                    .toolbar(.hidden, for: .tabBar)
                 }
-                .opacity(tab == t ? 1 : 0)
-                .allowsHitTesting(tab == t)
             }
             AuraeTabBar(selection: $tab) { tapped in
                 // Tapping the current tab pops to root.

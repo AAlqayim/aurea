@@ -121,7 +121,6 @@ struct AppearIn: ViewModifier {
         content
             .opacity(shown ? 1 : 0)
             .offset(y: shown ? 0 : 18)
-            .blur(radius: shown ? 0 : 6)
             .onAppear {
                 withAnimation(.spring(response: 0.6, dampingFraction: 0.85).delay(delay)) { shown = true }
             }
@@ -135,24 +134,16 @@ extension View {
 
 struct AmbientBackground: View {
     var colors: [Color] = [Theme.gold, Theme.copper]
-    @State private var animate = false
     var body: some View {
+        // Radial gradients instead of large live blurs: same soft glow, a fraction of the GPU cost.
         ZStack {
             Theme.ink
-            Circle()
-                .fill((colors.first ?? Theme.gold).opacity(0.28))
-                .frame(width: 360)
-                .blur(radius: 90)
-                .offset(x: animate ? -90 : 60, y: animate ? -260 : -180)
-            Circle()
-                .fill((colors.dropFirst().first ?? Theme.copper).opacity(0.22))
-                .frame(width: 300)
-                .blur(radius: 90)
-                .offset(x: animate ? 120 : -40, y: animate ? 80 : 200)
+            RadialGradient(colors: [(colors.first ?? Theme.gold).opacity(0.30), .clear],
+                           center: UnitPoint(x: 0.15, y: 0.05), startRadius: 0, endRadius: 420)
+            RadialGradient(colors: [(colors.dropFirst().first ?? Theme.copper).opacity(0.20), .clear],
+                           center: UnitPoint(x: 0.95, y: 0.6), startRadius: 0, endRadius: 380)
         }
         .ignoresSafeArea()
-        .onAppear {
-            withAnimation(.easeInOut(duration: 9).repeatForever(autoreverses: true)) { animate = true }
-        }
+        .allowsHitTesting(false)
     }
 }

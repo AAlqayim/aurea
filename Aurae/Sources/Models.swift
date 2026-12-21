@@ -115,24 +115,34 @@ final class Catalog {
     }
 
     func perfumes(note id: String) -> [Perfume] {
-        perfumes.filter { $0.allNotes.contains(id) }
+        if let c = noteCache[id] { return c }
+        let r = perfumes.filter { $0.allNotes.contains(id) }
+        noteCache[id] = r
+        return r
     }
 
     func perfumes(accord name: String) -> [Perfume] {
-        perfumes
+        if let c = accordCache[name] { return c }
+        let r = perfumes
             .filter { p in p.accords.prefix(3).contains { $0.name == name } }
             .sorted { strength(of: name, in: $0) > strength(of: name, in: $1) }
+        accordCache[name] = r
+        return r
     }
 
     func strength(of accord: String, in perfume: Perfume) -> Int {
         perfume.accords.first { $0.name == accord }?.strength ?? 0
     }
 
-    var allAccords: [String] {
+    lazy var allAccords: [String] = {
         var counts: [String: Int] = [:]
         for p in perfumes { for a in p.accords { counts[a.name, default: 0] += 1 } }
         return counts.sorted { $0.value > $1.value }.map(\.key)
-    }
+    }()
+
+    private var accordCache: [String: [Perfume]] = [:]
+    private var noteCache: [String: [Perfume]] = [:]
+    private var similarCache: [String: [Perfume]] = [:]
 
     var noteFamilies: [String] {
         Array(Set(notes.map(\.family))).sorted()
@@ -140,6 +150,13 @@ final class Catalog {
 
     /// Similarity: weighted accord overlap plus shared notes.
     func similar(to perfume: Perfume, limit: Int = 8) -> [Perfume] {
+        if let c = similarCache[perfume.id] { return c }
+        let r = computeSimilar(to: perfume, limit: limit)
+        similarCache[perfume.id] = r
+        return r
+    }
+
+    private func computeSimilar(to perfume: Perfume, limit: Int) -> [Perfume] {
         let mine = Dictionary(uniqueKeysWithValues: perfume.accords.map { ($0.name, Double($0.strength)) })
         let myNotes = Set(perfume.allNotes)
         let scored: [(Perfume, Double)] = perfumes.compactMap { other in
@@ -158,10 +175,10 @@ final class Catalog {
     }
 
     /// Stable "trending" order that rotates daily.
-    var trending: [Perfume] {
+    lazy var trending: [Perfume] = {
         let day = Calendar.current.ordinality(of: .day, in: .era, for: Date()) ?? 0
         return perfumes.sorted { stableHash($0.id, salt: day) < stableHash($1.id, salt: day) }
-    }
+    }()
 
     private func stableHash(_ s: String, salt: Int) -> UInt64 {
         var h: UInt64 = 1469598103934665603 &+ UInt64(salt)
