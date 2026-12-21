@@ -411,18 +411,23 @@ struct ShelfButtons: View {
                         withAnimation(Theme.bouncy) { store.toggle(shelf, perfumeId) }
                     } label: {
                         VStack(spacing: 6) {
-                            Image(systemName: shelf.symbol)
-                                .font(.system(size: 18, weight: .semibold))
-                                .symbolEffect(.bounce, value: on)
-                            Text(shelf.short).font(Theme.label(11, .semibold))
+                            Image(systemName: on ? shelf.symbol : shelf.symbol.replacingOccurrences(of: ".fill", with: ""))
+                                .font(.system(size: 17, weight: on ? .regular : .light))
+                                .contentTransition(.symbolEffect(.replace))
+                                .frame(height: 20)
+                            Text(shelf.short).font(Theme.label(11))
                         }
-                        .foregroundStyle(on ? Theme.ink : Theme.cream)
+                        .foregroundStyle(on ? Theme.ink : Theme.cream.opacity(0.85))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(on ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.surface), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.line))
+                        .padding(.vertical, 11)
+                        .background {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(on ? Theme.gold : Color.clear)
+                        }
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(on ? Color.clear : Theme.cream.opacity(0.14), lineWidth: 0.75))
                     }
-                    .buttonStyle(PressableStyle(scale: 0.92))
+                    .buttonStyle(PressableStyle(scale: 0.96))
                     .sensoryFeedback(.impact(weight: .light), trigger: on)
                 }
             }
@@ -441,11 +446,11 @@ struct ShelfButtons: View {
                             Text("Worn \(n)×").contentTransition(.numericText()).foregroundStyle(worn ? Theme.ink.opacity(0.7) : Theme.muted)
                         }
                     }
-                    .font(Theme.label(14, .semibold))
+                    .font(Theme.label(14))
                     .foregroundStyle(worn ? Theme.ink : Theme.cream)
-                    .padding(.horizontal, 16).padding(.vertical, 12)
-                    .background(worn ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.surface), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.line))
+                    .padding(.horizontal, 14).padding(.vertical, 11)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(worn ? Theme.gold : Color.clear))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(worn ? Color.clear : Theme.cream.opacity(0.14), lineWidth: 0.75))
                 }
                 .buttonStyle(PressableStyle(scale: 0.97))
                 .sensoryFeedback(.success, trigger: worn)

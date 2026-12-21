@@ -1,4 +1,5 @@
 import SwiftUI
+import ImageIO
 
 // MARK: - Loader shared by every perfume page
 
@@ -8,6 +9,9 @@ final class CommunityModel {
     enum State<T> { case idle, loading, ready(T), missing, failed(String) }
 
     var links: CommunityLinksFound?
+    /// Dominant colour of the real bottle photo, used to tint Aurae's own bottle artwork.
+    var bottleTint: Color?
+    var votesLoading = false
     var fragrantica: State<FragranticaData> = .idle
     var parfumo: State<ParfumoData> = .idle
 
@@ -22,7 +26,7 @@ final class CommunityModel {
         return nil
     }
     var photo: URL? {
-        if case .ready(let f) = fragrantica, let p = f.photo { return URL(string: p) }
+        if case .ready(let f) = fragrantica, let p = f.photo, !p.contains("/o.") { return URL(string: p) }
         if let f = links?.fragrantica, let id = WebPerfume(fragranticaURL: f)?.fragranticaID {
             return URL(string: "https://fimgs.net/mdimg/perfume-thumbs/375x500.\(id).jpg")
         }
@@ -63,9 +67,23 @@ final class CommunityModel {
         do {
             let d = try await withTimeout(30) { try await CommunityService.shared.fragrantica(url) }
             withAnimation(Theme.spring) { fragrantica = .ready(d) }
+            async let tint: Void = loadTint()
+            if !d.hasPerformance {
+                votesLoading = true
+                let full = await CommunityService.shared.fragranticaVotes(d)
+                votesLoading = false
+                withAnimation(.smooth(duration: 0.5)) { fragrantica = .ready(full) }
+            }
+            await tint
         } catch {
             withAnimation(Theme.spring) { fragrantica = .failed(error.localizedDescription) }
         }
+    }
+
+    private func loadTint() async {
+        guard bottleTint == nil, let u = photo, let (data, _) = try? await URLSession.shared.data(from: u),
+              let c = BottleTint.dominant(data) else { return }
+        withAnimation(.smooth(duration: 1.0)) { bottleTint = c }
     }
 
     private func loadParfumo(_ url: String?) async {
@@ -125,7 +143,9 @@ struct CommunityPanel: View {
             case .idle, .loading: SkeletonRows(count: 3)
             case .missing: SourceNote(text: "Not listed on Fragrantica.")
             case .failed(let m): SourceNote(text: m, retry: { Task { await model.retry(name: name, house: house) } })
-            case .ready(let f): FragranticaFigures(data: f)
+            case .ready(let f):
+                FragranticaFigures(data: f)
+                WearerVotes(data: f, loading: model.votesLoading)
             }
         }
     }
@@ -217,9 +237,8 @@ private struct FragranticaFigures: View {
         VStack(alignment: .leading, spacing: 16) {
             if let r = data.rating {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(String(format: "%.2f", r))
+                    CountUp(value: shown ? r : 0, format: "%.2f")
                         .font(Theme.display(44)).foregroundStyle(Theme.cream)
-                        .contentTransition(.numericText(value: shown ? r : 0))
                     VStack(alignment: .leading, spacing: 2) {
                         Text("out of 5 · \(StatsWords.verdict5(r))").font(Theme.label(13, .medium)).foregroundStyle(Theme.cream.opacity(0.85))
                         if let v = data.votes { Text("\(v.formatted()) votes").font(Theme.label(12)).foregroundStyle(Theme.muted) }
@@ -246,7 +265,7 @@ private struct ParfumoFigures: View {
         VStack(alignment: .leading, spacing: 14) {
             if let o = data.overall {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(String(format: "%.1f", o.value)).font(Theme.display(44)).foregroundStyle(Theme.cream)
+                    CountUp(value: shown ? o.value : 0, format: "%.1f").font(Theme.display(44)).foregroundStyle(Theme.cream)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("out of 10 · \(StatsWords.verdict10(o.value))").font(Theme.label(13, .medium)).foregroundStyle(Theme.cream.opacity(0.85))
                         if let v = o.votes { Text("\(v.formatted()) ratings").font(Theme.label(12)).foregroundStyle(Theme.muted) }
@@ -267,7 +286,20 @@ private struct ParfumoFigures: View {
                 }
             }
         }
-        .onAppear { shown = true }
+        .onAppear { withAnimation(.smooth(duration: 1.1)) { shown = true } }
+    }
+}
+
+/// A number that counts up smoothly when its value animates.
+struct CountUp: View, Animatable {
+    var value: Double
+    let format: String
+    var animatableData: Double {
+        get { value }
+        set { value = newValue }
+    }
+    var body: some View {
+        Text(String(format: format, value)).monospacedDigit()
     }
 }
 
@@ -429,3 +461,198 @@ struct WebPerfumeView: View {
         }
     }
 }
+
+// MARK: - Wearer votes
+
+private struct WearerVotes: View {
+    let data: FragranticaData
+    let loading: Bool
+    @State private var shown = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            if !data.seasons.isEmpty { seasons }
+            HStack(alignment: .top, spacing: 12) {
+                if let l = data.longevitySummary { Stat(title: "Longevity", value: l, symbol: "hourglass") }
+                if let s = data.sillageSummary { Stat(title: "Sillage", value: s, symbol: "wind") }
+                if let a = data.audience { Stat(title: "Gender", value: a, symbol: "person.2") }
+            }
+            if !data.longevity.isEmpty { Distribution(title: "Longevity", votes: data.longevity, shown: shown) }
+            if !data.sillage.isEmpty { Distribution(title: "Sillage", votes: data.sillage, shown: shown) }
+            if !data.gender.isEmpty { Spectrum(title: "Gender", votes: data.gender, left: "Feminine", right: "Masculine", shown: shown) }
+            if !data.value.isEmpty { Spectrum(title: "Price value", votes: data.value, left: "Overpriced", right: "Great value", shown: shown) }
+            if loading && !data.hasPerformance {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).tint(Theme.muted)
+                    Text("Reading wearer votes…").font(Theme.label(12)).foregroundStyle(Theme.muted)
+                }
+                .transition(.opacity)
+            }
+        }
+        .padding(.top, 6)
+        .onAppear { withAnimation(.smooth(duration: 0.9).delay(0.1)) { shown = true } }
+        .onChange(of: data.hasPerformance) { _, _ in
+            shown = false
+            withAnimation(.smooth(duration: 0.9).delay(0.05)) { shown = true }
+        }
+    }
+
+    private var seasons: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("When people wear it").font(Theme.label(13, .medium)).foregroundStyle(Theme.cream.opacity(0.85))
+            HStack(alignment: .bottom, spacing: 0) {
+                ForEach(Array(order.enumerated()), id: \.offset) { i, item in
+                    let v = data.seasons.first { $0.name == item.0 }?.strength ?? 0
+                    VStack(spacing: 7) {
+                        Text("\(Int(v.rounded()))%").font(Theme.mono(11)).foregroundStyle(Theme.cream.opacity(v > 0 ? 0.9 : 0.3))
+                        ZStack(alignment: .bottom) {
+                            Capsule().fill(Theme.surfaceHigh).frame(width: 6, height: 64)
+                            Capsule().fill(item.2)
+                                .frame(width: 6, height: shown ? max(6, 64 * v / 100) : 6)
+                                .animation(.smooth(duration: 0.8).delay(Double(i) * 0.05), value: shown)
+                        }
+                        Image(systemName: item.1).font(.system(size: 13, weight: .light)).foregroundStyle(Theme.cream.opacity(0.8))
+                        Text(item.0 == "fall" ? "Autumn" : item.0.capitalized).font(Theme.label(10)).foregroundStyle(Theme.muted)
+                    }
+                    .frame(maxWidth: .infinity)
+                    if i == 3 { Rectangle().fill(Theme.line).frame(width: 0.5, height: 100) }
+                }
+            }
+        }
+    }
+
+    private var order: [(String, String, Color)] {
+        [("winter", "snowflake", Color(red: 0.55, green: 0.70, blue: 0.85)),
+         ("spring", "leaf", Color(red: 0.55, green: 0.75, blue: 0.50)),
+         ("summer", "sun.max", Color(red: 0.90, green: 0.72, blue: 0.35)),
+         ("fall", "wind", Color(red: 0.78, green: 0.50, blue: 0.32)),
+         ("day", "sun.horizon", Theme.gold),
+         ("night", "moon", Color(red: 0.55, green: 0.52, blue: 0.80))]
+    }
+}
+
+private struct Stat: View {
+    let title: String
+    let value: String
+    let symbol: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(title, systemImage: symbol).font(Theme.label(11)).foregroundStyle(Theme.muted)
+            Text(value).font(Theme.display(20)).foregroundStyle(Theme.cream)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
+    }
+}
+
+/// Votes as one segmented bar with the winning option called out.
+private struct Distribution: View {
+    let title: String
+    let votes: [Vote]
+    let shown: Bool
+    var body: some View {
+        let total = max(1, votes.reduce(0) { $0 + $1.count })
+        let top = votes.max { $0.count < $1.count }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(Theme.label(13, .medium)).foregroundStyle(Theme.cream.opacity(0.85))
+                Spacer()
+                if let top { Text(top.label.capitalized).font(Theme.display(17)).foregroundStyle(Theme.cream) }
+            }
+            GeometryReader { g in
+                HStack(spacing: 2) {
+                    ForEach(Array(votes.enumerated()), id: \.offset) { i, v in
+                        let f = Double(v.count) / Double(total)
+                        Rectangle()
+                            .fill(Theme.gold.opacity(0.25 + 0.75 * Double(i + 1) / Double(votes.count)))
+                            .frame(width: shown ? max(2, (g.size.width - CGFloat(votes.count * 2)) * f) : 2)
+                    }
+                }
+                .clipShape(Capsule())
+            }
+            .frame(height: 6)
+            HStack {
+                ForEach(Array(votes.enumerated()), id: \.offset) { _, v in
+                    VStack(spacing: 1) {
+                        Text("\(Int((Double(v.count) / Double(total) * 100).rounded()))%").font(Theme.mono(11))
+                            .foregroundStyle(v.label == top?.label ? Theme.cream : Theme.muted)
+                        Text(v.label).font(Theme.label(9)).foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+}
+
+/// Two-ended scale (e.g. feminine ↔ masculine) with a marker at the vote-weighted position.
+private struct Spectrum: View {
+    let title: String
+    let votes: [Vote]
+    let left: String
+    let right: String
+    let shown: Bool
+    var body: some View {
+        let total = Double(max(1, votes.reduce(0) { $0 + $1.count }))
+        let pos = votes.enumerated().reduce(0.0) { $0 + Double($1.offset) * Double($1.element.count) } / total / Double(max(1, votes.count - 1))
+        let top = votes.max { $0.count < $1.count }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(Theme.label(13, .medium)).foregroundStyle(Theme.cream.opacity(0.85))
+                Spacer()
+                if let top { Text(top.label.capitalized).font(Theme.display(17)).foregroundStyle(Theme.cream) }
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(LinearGradient(colors: [Theme.surfaceHigh, Theme.gold.opacity(0.35), Theme.surfaceHigh], startPoint: .leading, endPoint: .trailing))
+                        .frame(height: 4)
+                    Circle().fill(Theme.cream)
+                        .frame(width: 12, height: 12)
+                        .shadow(color: .black.opacity(0.4), radius: 3)
+                        .offset(x: (g.size.width - 12) * (shown ? pos : 0.5))
+                        .animation(.smooth(duration: 1.0), value: shown)
+                }
+                .frame(maxHeight: .infinity)
+            }
+            .frame(height: 14)
+            HStack {
+                Text(left)
+                Spacer()
+                Text(right)
+            }
+            .font(Theme.label(10)).foregroundStyle(Theme.muted)
+        }
+    }
+}
+
+// MARK: - Bottle colour from the photo
+
+enum BottleTint {
+    /// Average colour of the photo's centre, skipping the white/grey background and pure blacks.
+    static func dominant(_ data: Data) -> Color? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+        let w = 24, h = 32
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        guard let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var r = 0.0, g = 0.0, b = 0.0, n = 0.0
+        for y in 6..<(h - 4) {
+            for x in 5..<(w - 5) {
+                let i = (y * w + x) * 4
+                let R = Double(px[i]) / 255, G = Double(px[i + 1]) / 255, B = Double(px[i + 2]) / 255
+                let mx = max(R, G, B), mn = min(R, G, B)
+                let sat = mx == 0 ? 0 : (mx - mn) / mx
+                if mx > 0.9 && sat < 0.12 { continue }     // white background
+                if mx < 0.06 { continue }                  // deep shadow
+                let weight = 0.3 + sat * 2                 // favour coloured glass/liquid
+                r += R * weight; g += G * weight; b += B * weight; n += weight
+            }
+        }
+        guard n > 0 else { return nil }
+        return Color(red: r / n, green: g / n, blue: b / n)
+    }
+}
+

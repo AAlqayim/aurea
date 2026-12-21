@@ -1,6 +1,8 @@
 import Foundation
 import SwiftUI
 import WebKit
+import Vision
+import ImageIO
 
 // One place that finds a perfume on Fragrantica and Parfumo and reads its headline figures.
 // Only aggregate numbers, note/accord names, the year and (Fragrantica) the bottle photo address are kept.
@@ -17,6 +19,22 @@ struct FragranticaData: Codable, Hashable {
     var year: Int?
     var audience: String?
     var photo: String?
+    // Wearer votes (only aggregate counts or percentages).
+    var seasons: [Weighted] = []
+    var longevity: [Vote] = []
+    var sillage: [Vote] = []
+    var gender: [Vote] = []
+    var value: [Vote] = []
+    var longevitySummary: String?
+    var sillageSummary: String?
+    var shareImage: String?
+
+    var hasPerformance: Bool { !seasons.isEmpty || !longevity.isEmpty || longevitySummary != nil }
+}
+
+struct Vote: Codable, Hashable {
+    let label: String
+    let count: Int
 }
 
 struct ParfumoData: Codable, Hashable {
@@ -357,7 +375,9 @@ enum Parse {
             else if title.contains("for women") { d.audience = "Feminine" }
             else if title.contains("for men") { d.audience = "Masculine" }
         }
-        if let m = html.firstMatch(of: /property="og:image"\s+content="([^"]+)"/) { d.photo = String(m.1) }
+        // og:image is Fragrantica's summary graphic, not the bottle; keep it only to read the voting summary from.
+        if let m = html.firstMatch(of: /property="og:image"\s+content="([^"]+)"/) { d.shareImage = String(m.1) }
+        if let id = url.firstMatch(of: /-(\d+)\.html/) { d.photo = "https://fimgs.net/mdimg/perfume-thumbs/375x500.\(id.1).jpg" }
         return d
     }
 
@@ -429,6 +449,19 @@ final class BrowserLoader: NSObject, ObservableObject, WKNavigationDelegate {
         webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
         super.init()
         webView.navigationDelegate = self
+    }
+
+    /// Loads a page with scripts running and polls `js` until it returns a non-empty string.
+    func rendered(_ url: URL, js: String, seconds: Int = 14) async -> String? {
+        while busy { try? await Task.sleep(for: .milliseconds(200)) }
+        busy = true
+        defer { busy = false }
+        webView.load(URLRequest(url: url))
+        for _ in 0..<(seconds * 2) {
+            try? await Task.sleep(for: .milliseconds(500))
+            if let r = try? await webView.evaluateJavaScript(js) as? String, !r.isEmpty { return r }
+        }
+        return nil
     }
 
     func html(_ url: URL) async throws -> String {
@@ -531,4 +564,120 @@ private struct VisibleWebView: UIViewRepresentable {
         return v
     }
     func updateUIView(_ uiView: UIView, context: Context) {}
+}
+
+// MARK: - Fragrantica wearer votes (seasons, longevity, sillage, gender, value)
+
+
+extension CommunityService {
+    /// Fragrantica fills its voting widgets with scripts after the page loads, so they're read from the
+    /// rendered page; if that fails, the figures are read from the site's own summary image instead.
+    func fragranticaVotes(_ base: FragranticaData) async -> FragranticaData {
+        if base.hasPerformance { return base }
+        var d = base
+        if let u = URL(string: base.url), let json = await BrowserLoader.shared.rendered(u, js: VotesReader.js),
+           let v = try? JSONDecoder().decode(VotesReader.Result.self, from: Data(json.utf8)) {
+            d.seasons = v.seasons.compactMap { s in s.value.map { Weighted(name: s.name, strength: $0) } }
+            d.longevity = v.longevity; d.sillage = v.sillage; d.gender = v.gender; d.value = v.value
+        }
+        if !d.hasPerformance, let img = base.shareImage, let u = URL(string: img) {
+            if let (data, _) = try? await URLSession.shared.data(from: u) {
+                let ocr = VotesReader.fromImage(data)
+                d.seasons = ocr.seasons
+                d.longevitySummary = ocr.longevity
+                d.sillageSummary = ocr.sillage
+            }
+        }
+        if d.hasPerformance { CommunityCache.set("f|" + d.url, d) }
+        return d
+    }
+}
+
+enum VotesReader {
+    struct Season: Codable { let name: String; let value: Double? }
+    struct Result: Codable {
+        var seasons: [Season] = []
+        var longevity: [Vote] = []
+        var sillage: [Vote] = []
+        var gender: [Vote] = []
+        var value: [Vote] = []
+    }
+
+    /// Reads only labels and their vote numbers/percentages from the rendered page.
+    static let js = #"""
+    (() => {
+      const leaves = [...document.querySelectorAll('body *')].filter(e => e.children.length === 0);
+      const txt = e => (e.textContent || '').trim().toLowerCase();
+      const after = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const widthNear = el => {
+        let p = el;
+        for (let i = 0; i < 4 && p; i++, p = p.parentElement) {
+          for (const b of p.querySelectorAll('[style*="width"]')) {
+            const m = (b.getAttribute('style') || '').match(/width:\s*([\d.]+)%/);
+            if (m) return parseFloat(m[1]);
+          }
+        }
+        return null;
+      };
+      const countNear = (el, label) => {
+        let p = el.parentElement;
+        for (let i = 0; i < 3 && p; i++, p = p.parentElement) {
+          const t = (p.innerText || '').toLowerCase().replace(label, ' ').replace(/,/g, '');
+          const m = t.match(/(\d+)/);
+          if (m) return parseInt(m[1]);
+        }
+        return null;
+      };
+      const group = (heading, labels) => {
+        const h = leaves.find(e => txt(e) === heading);
+        if (!h) return [];
+        const res = [];
+        for (const l of labels) {
+          const el = leaves.find(e => txt(e) === l && after(h, e));
+          if (!el) continue;
+          const c = countNear(el, l);
+          if (c !== null) res.push({ label: l, count: c });
+        }
+        return res.length >= 2 ? res : [];
+      };
+      const out = {
+        seasons: ['winter', 'spring', 'summer', 'fall', 'day', 'night'].map(s => {
+          const el = leaves.find(e => txt(e) === s);
+          return { name: s, value: el ? widthNear(el) : null };
+        }).filter(s => s.value !== null),
+        longevity: group('longevity', ['very weak', 'weak', 'moderate', 'long lasting', 'eternal']),
+        sillage: group('sillage', ['intimate', 'moderate', 'strong', 'enormous']),
+        gender: group('gender', ['female', 'more female', 'unisex', 'more male', 'male']),
+        value: group('price value', ['way overpriced', 'overpriced', 'ok', 'good value', 'great value'])
+      };
+      const any = out.seasons.length || out.longevity.length || out.sillage.length;
+      return any ? JSON.stringify(out) : '';
+    })()
+    """#
+
+    /// Text recognition on Fragrantica's summary image: season percentages, longevity hours, sillage word.
+    static func fromImage(_ data: Data) -> (seasons: [Weighted], longevity: String?, sillage: String?) {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return ([], nil, nil) }
+        let req = VNRecognizeTextRequest()
+        req.recognitionLevel = .accurate
+        req.usesLanguageCorrection = false
+        try? VNImageRequestHandler(cgImage: img).perform([req])
+        let lines = (req.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        let text = lines.joined(separator: "\n")
+        var seasons: [Weighted] = []
+        for name in ["Winter", "Spring", "Summer", "Autumn", "Fall", "Day", "Night"] {
+            if let r = text.range(of: name + #"\s*:?\s*(\d{1,3})\s*%"#, options: [.regularExpression, .caseInsensitive]),
+               let n = String(text[r]).firstMatch(of: /(\d{1,3})/), let v = Double(n.1) {
+                seasons.append(Weighted(name: name == "Autumn" ? "fall" : name.lowercased(), strength: v))
+            }
+        }
+        var longevity: String?
+        if let m = text.firstMatch(of: /(\d+(?:[.,]\d)?)\s*h\b/) { longevity = "\(m.1) h" }
+        var sillage: String?
+        for w in ["Enormous", "Strong", "Moderate", "Intimate"] where text.localizedCaseInsensitiveContains(w) {
+            sillage = w; break
+        }
+        return (seasons, longevity, sillage)
+    }
 }

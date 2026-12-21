@@ -78,7 +78,9 @@ struct PerfumeDetailView: View {
             ForEach(0..<8, id: \.self) { i in
                 FloatingParticle(color: colors[i % colors.count], index: i)
             }
-            BottleView(perfume: p, interactive: true)
+            FlaconView(seed: p.id.stableSeed,
+                       liquid: community.bottleTint.map { [$0, Theme.gradient(for: p)[0]] } ?? Theme.gradient(for: p),
+                       title: p.name, subtitle: catalog.brandName(p), interactive: true)
                 .frame(height: 300)
                 .visualEffect { content, geo in
                     let y = geo.frame(in: .scrollView).minY

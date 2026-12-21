@@ -189,7 +189,14 @@ struct LivePerfumeView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
-            LiveBottle(name: ref.name, house: ref.house, family: ref.family, interactive: true)
+            Group {
+                if let tint = community.bottleTint {
+                    FlaconView(seed: (ref.name + ref.house).stableSeed, liquid: [tint, tint.opacity(0.8)],
+                               title: ref.name, subtitle: ref.house, interactive: true)
+                } else {
+                    LiveBottle(name: ref.name, house: ref.house, family: ref.family, interactive: true)
+                }
+            }
                 .frame(height: 260)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 10)
@@ -385,19 +392,24 @@ struct WearsRow: View {
             ("Day", "sun.horizon.fill", has(wears.hours, "day")),
             ("Evening", "moon.stars.fill", has(wears.hours, "evening") || has(wears.hours, "night")),
         ]
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+        HStack(spacing: 0) {
             ForEach(Array(all.enumerated()), id: \.offset) { i, item in
-                VStack(spacing: 6) {
-                    Image(systemName: item.1).font(.system(size: 20))
-                    Text(item.0).font(Theme.label(12, .semibold))
+                VStack(spacing: 8) {
+                    Image(systemName: item.1.replacingOccurrences(of: ".fill", with: ""))
+                        .font(.system(size: 18, weight: .light))
+                        .frame(height: 22)
+                    Text(item.0).font(Theme.label(11))
+                    Circle().fill(item.2 ? Theme.gold : .clear).frame(width: 4, height: 4)
                 }
-                .foregroundStyle(item.2 ? Theme.ink : Theme.muted.opacity(0.6))
+                .foregroundStyle(item.2 ? Theme.cream : Theme.muted.opacity(0.45))
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .background(item.2 ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.surface), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .appearIn(Double(i) * 0.05)
+                .appearIn(Double(i) * 0.04)
+                if i == 3 { Rectangle().fill(Theme.line).frame(width: 0.5, height: 44) }
             }
         }
+        .padding(.vertical, 14)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 0.5) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 0.5) }
     }
     private func has(_ list: [String]?, _ v: String) -> Bool { list?.contains { $0.lowercased() == v } ?? false }
 }
