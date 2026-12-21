@@ -148,7 +148,7 @@ struct NoteDetailView: View {
 
                     VStack(alignment: .leading, spacing: 10) {
                         SectionHeader(title: "Curated picks with \(note.name)")
-                        LazyVStack(spacing: 10) {
+                        VStack(spacing: 10) {
                             ForEach(list) { PerfumeRow(perfume: $0) }
                         }
                         .padding(.horizontal, 20)
@@ -200,7 +200,7 @@ struct AccordView: View {
                 }
                 .padding(.horizontal, 20)
                 .appearIn()
-                LazyVStack(spacing: 10) {
+                VStack(spacing: 10) {
                     ForEach(Array(list.enumerated()), id: \.element.id) { i, p in
                         PerfumeRow(perfume: p, trailing: "\(Catalog.shared.strength(of: accord, in: p))%")
                             .appearIn(Double(min(i, 8)) * 0.04)
@@ -240,7 +240,7 @@ struct BrandsView: View {
     var body: some View {
         let brands = Catalog.shared.brands.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
         ScrollView {
-            LazyVStack(spacing: 10) {
+            VStack(spacing: 10) {
                 ForEach(brands) { b in
                     NavigationLink(value: Route.brand(b.id)) {
                         HStack(spacing: 14) {
@@ -320,7 +320,7 @@ struct BrandDetailView: View {
 struct PerfumersView: View {
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: 10) {
+            VStack(spacing: 10) {
                 ForEach(Catalog.shared.perfumers.sorted { $0.name < $1.name }) { PerfumerRow(perfumer: $0) }
             }
             .padding(20)
@@ -346,7 +346,7 @@ struct PerfumerDetailView: View {
                     .padding(.horizontal, 20)
                     .appearIn()
                     SectionHeader(title: "Creations", subtitle: "\(list.count) in Aurae")
-                    LazyVStack(spacing: 10) { ForEach(list) { PerfumeRow(perfume: $0) } }
+                    VStack(spacing: 10) { ForEach(list) { PerfumeRow(perfume: $0) } }
                         .padding(.horizontal, 20)
                     TabBarSpacer()
                 }

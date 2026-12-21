@@ -335,6 +335,27 @@ actor CommunityService {
         var asWeb: WebPerfume { WebPerfume(name: name, house: house, parfumo: url) }
     }
 
+    // MARK: A house's full range (Parfumo brand listing, 20 per page)
+
+    struct RangePage: Codable {
+        let perfumes: [WebPerfume]
+        let total: Int?
+    }
+
+    func range(house: String, page: Int) async throws -> RangePage {
+        let key = "range|\(Normal.words(house))|\(page)"
+        if let c = CommunityCache.get(key, RangePage.self), !c.perfumes.isEmpty { return c }
+        let slug = Self.underscored(house)
+        guard let u = URL(string: "https://www.parfumo.com/Perfumes/\(slug)?current_page=\(page)&v=list&o=nr_desc") else {
+            throw CommunityError.notFound
+        }
+        let html = try await html(u)
+        let result = Parse.range(html, house: house)
+        guard !result.perfumes.isEmpty else { throw CommunityError.notFound }
+        CommunityCache.set(key, result)
+        return result
+    }
+
     /// gender: Women | Men | Unisex; period: "" (all time), "month", "week" or a year.
     func top(gender: String, period: String) async throws -> [TopEntry] {
         let key = "top|\(gender)|\(period)"
@@ -507,6 +528,33 @@ enum Parse {
             if out.count >= 100 { break }
         }
         return out
+    }
+
+    /// Names and links from a brand listing page (no other content is read).
+    static func range(_ html: String, house: String) -> CommunityService.RangePage {
+        var byPath: [String: String] = [:]
+        var order: [String] = []
+        let pattern = /href="(?:https:\/\/www\.parfumo\.com)?(\/Perfumes\/([^"\/?#]+)\/([^"\/?#]+))"[^>]*>([\s\S]{0,300}?)<\/a>/
+        for m in html.matches(of: pattern) {
+            let path = String(m.1)
+            if ["Tops", "Flops", "Trends", "New", "Discover", "Dupes"].contains(String(m.2)) { continue }
+            let label = decodeEntities(String(m.4).replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            if byPath[path] == nil { order.append(path); byPath[path] = "" }
+            if (byPath[path] ?? "").isEmpty, !label.isEmpty, label.count < 80 { byPath[path] = label }
+        }
+        let perfumes: [WebPerfume] = order.map { path in
+            let slug = String(path.split(separator: "/").last ?? "")
+            var name = byPath[path] ?? ""
+            if name.isEmpty {
+                name = (slug.removingPercentEncoding ?? slug).replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ")
+            }
+            return WebPerfume(name: name, house: house, parfumo: "https://www.parfumo.com" + path)
+        }
+        var total: Int?
+        if let m = text(html).firstMatch(of: /of\s+([0-9,]+)/) { total = Int(m.1.replacingOccurrences(of: ",", with: "")) }
+        return .init(perfumes: perfumes, total: total)
     }
 
     static func parfumo(_ html: String, url: String) -> ParfumoData {

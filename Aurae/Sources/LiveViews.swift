@@ -513,76 +513,139 @@ struct LiveShelf: View {
 
 struct LiveHouseView: View {
     let name: String
-    @State private var state: Loadable<Folio<ScentoHouse>> = .loading
-    @State private var more: [ScentoRef] = []
+    @State private var folio: Folio<ScentoHouse>?
+    @State private var range: [WebPerfume] = []
+    @State private var total: Int?
+    @State private var page = 0
+    @State private var exhausted = false
+    @State private var loadingPage = false
+    @State private var rangeError: String?
+    @State private var filter = ""
+
+    private var shown: [WebPerfume] {
+        let f = filter.trimmingCharacters(in: .whitespaces)
+        return f.isEmpty ? range : range.filter { $0.name.localizedCaseInsensitiveContains(f) }
+    }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                Text(name).font(Theme.display(38)).foregroundStyle(Theme.cream).padding(.horizontal, 20)
-                switch state {
-                case .loading: LoadingView()
-                case .failed(let m): ErrorCard(message: m) { Task { await load() } }
-                case .loaded(let folio): content(folio)
+            VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("HOUSE").font(Theme.eyebrow).tracking(2).foregroundStyle(Theme.muted)
+                    Text(name).font(Theme.display(38)).foregroundStyle(Theme.cream)
                 }
+                .padding(.horizontal, 20)
+
+                if let folio, folio.detail.found != false { about(folio) }
+
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("All perfumes").font(Theme.display(24)).foregroundStyle(Theme.cream)
+                        Spacer()
+                        if let total {
+                            Text("\(range.count) of \(total)").font(Theme.label(12)).foregroundStyle(Theme.muted).monospacedDigit()
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        Image(systemName: "line.3.horizontal.decrease").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                        TextField("", text: $filter, prompt: Text("Filter \(name)").foregroundStyle(Theme.muted))
+                            .autocorrectionDisabled().foregroundStyle(Theme.cream)
+                    }
+                    .padding(.horizontal, 12).frame(height: 40)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .padding(.horizontal, 20)
+
+                VStack(spacing: 0) {
+                    ForEach(shown) { p in
+                        NavigationLink(value: Route.web(p)) {
+                            HitRow(hit: SearchHit(id: p.id, name: p.name, house: p.house, web: p))
+                        }
+                        .buttonStyle(PressableStyle(scale: 0.985))
+                    }
+                    // Next page loads as soon as the end of the list comes on screen.
+                    if !exhausted {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small).tint(Theme.muted)
+                            Text(range.isEmpty ? "Loading the full range\u{2026}" : "Loading more\u{2026}")
+                                .font(Theme.label(13)).foregroundStyle(Theme.muted)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 20)
+                        .onAppear { Task { await nextPage() } }
+                    }
+                    if let rangeError, range.isEmpty {
+                        VStack(spacing: 8) {
+                            Text(rangeError).font(Theme.label(13)).foregroundStyle(Theme.muted)
+                            Button("Try again") { exhausted = false; self.rangeError = nil; Task { await nextPage() } }
+                                .font(Theme.label(13)).foregroundStyle(Theme.gold)
+                        }
+                        .frame(maxWidth: .infinity).padding(.vertical, 16)
+                    }
+                }
+
+                Text("Range from Parfumo \u{00B7} house details from Scento")
+                    .font(Theme.label(11)).foregroundStyle(Theme.muted).padding(.horizontal, 20)
                 TabBarSpacer()
             }
             .padding(.top, 10)
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(AmbientBackground())
         .navigationBarTitleDisplayMode(.inline)
-        .task { await load() }
+        .task {
+            if folio == nil {
+                if let f = try? await ScentoAPI.shared.house(name.scentoSlug), f.detail.found != false {
+                    withAnimation(.smooth) { folio = f }
+                } else if let f = try? await ScentoAPI.shared.house(name) {
+                    withAnimation(.smooth) { folio = f }
+                }
+            }
+        }
     }
 
-    @ViewBuilder
-    private func content(_ folio: Folio<ScentoHouse>) -> some View {
+    private func about(_ folio: Folio<ScentoHouse>) -> some View {
         let h = folio.detail
-        VStack(alignment: .leading, spacing: 20) {
+        return VStack(alignment: .leading, spacing: 16) {
             FlowLayout(spacing: 6) {
                 if let c = h.country { Pill(text: c, symbol: "globe", color: Theme.cream) }
-                if let t = h.type { Pill(text: t.capitalized, symbol: "building.columns.fill", color: Theme.cream) }
+                if let t = h.type { Pill(text: t.capitalized, symbol: "building.columns", color: Theme.cream) }
                 if let f = h.founded?.value { Pill(text: "Founded \(String(f))", symbol: "calendar", color: Theme.cream) }
-                if let n = h.perfumes_in_database { Pill(text: "\(n) perfumes", symbol: "drop.fill", color: Theme.gold) }
             }
-            .padding(.horizontal, 20)
             if let style = h.style ?? folio.lede {
-                Text(style).font(.system(size: 16, design: .serif)).foregroundStyle(Theme.cream.opacity(0.88)).padding(.horizontal, 20)
+                Text(style).font(.system(size: 16, design: .serif)).foregroundStyle(Theme.cream.opacity(0.88)).lineSpacing(3)
             }
             if let spread = h.families_spread, !spread.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Style spread").font(Theme.display(20)).foregroundStyle(Theme.cream)
+                    Text("Style spread").font(Theme.label(13, .medium)).foregroundStyle(Theme.cream.opacity(0.85))
                     let maxV = Double(spread.values.max() ?? 1)
-                    AccordBarsLive(items: spread.sorted { $0.value > $1.value }.map { ($0.key, Double($0.value) / maxV) })
+                    VStack(spacing: 8) {
+                        ForEach(Array(spread.sorted { $0.value > $1.value }.prefix(6).enumerated()), id: \.offset) { i, item in
+                            AccordLine(name: item.key, fraction: Double(item.value) / maxV, delay: Double(i) * 0.05)
+                        }
+                    }
                 }
-                .padding(.horizontal, 20)
             }
-            let list = (h.signatures ?? []) + more
-            if !list.isEmpty {
-                SectionHeader(title: "Perfumes")
-                LazyVStack(spacing: 10) { ForEach(list) { LiveRow(item: $0) } }
-                    .padding(.horizontal, 20)
-            }
-            ScentoCredit(link: folio.scento_page)
         }
-        .appearIn()
+        .padding(.horizontal, 20)
+        .transition(.opacity)
     }
 
-    private func load() async {
-        state = .loading
+    private func nextPage() async {
+        guard !loadingPage, !exhausted else { return }
+        loadingPage = true
+        defer { loadingPage = false }
         do {
-            var folio = try await ScentoAPI.shared.house(name.scentoSlug)
-            if folio.detail.found == false {
-                folio = try await ScentoAPI.shared.house(name)
-            }
-            withAnimation(Theme.spring) { state = .loaded(folio) }
-            // Fill in the rest of the house's perfumes through search.
-            if let s = try? await ScentoAPI.shared.search(name, kind: "perfume") {
-                let known = Set((folio.detail.signatures ?? []).map(\.name))
-                let extra = (s.detail.matches ?? []).filter { ($0.house ?? "").caseInsensitiveCompare(name) == .orderedSame && !known.contains($0.name) }
-                withAnimation(Theme.spring) { more = extra }
-            }
+            let r = try await withTimeout(30) { [name, page] in try await CommunityService.shared.range(house: name, page: page + 1) }
+            let known = Set(range.map(\.id))
+            let fresh = r.perfumes.filter { !known.contains($0.id) }
+            page += 1
+            range += fresh
+            if total == nil { total = r.total }
+            if fresh.isEmpty || (total.map { range.count >= $0 } ?? false) || page >= 40 { exhausted = true }
         } catch {
-            state = .failed(error.localizedDescription)
+            exhausted = true
+            if range.isEmpty { rangeError = "Couldn't load this house's range." }
         }
     }
 }
@@ -637,7 +700,7 @@ struct LiveFamilyView: View {
                     .appearIn()
                     if let ex = f.exemplars, !ex.isEmpty {
                         SectionHeader(title: "Defining perfumes")
-                        LazyVStack(spacing: 10) { ForEach(ex) { LiveRow(item: $0) } }.padding(.horizontal, 20)
+                        VStack(spacing: 10) { ForEach(ex) { LiveRow(item: $0) } }.padding(.horizontal, 20)
                     }
                     if let nb = f.neighbouring_families, !nb.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
@@ -725,7 +788,7 @@ struct LiveNoteSection: View {
 
             if !matches.isEmpty {
                 SectionHeader(title: "All perfumes with \(name)", subtitle: "\(total) in the live database")
-                LazyVStack(spacing: 10) {
+                VStack(spacing: 10) {
                     ForEach(matches) { item in
                         LiveRow(item: item, subtitle: item.tier_hits?.values.first.map { "\($0.capitalized) note" })
                     }
@@ -908,7 +971,7 @@ struct NoteFinderSheet: View {
                     if let error { Text(error).font(Theme.label(13)).foregroundStyle(Theme.muted) }
                     if !results.isEmpty {
                         Text("\(total) perfumes").font(Theme.display(20)).foregroundStyle(Theme.cream).contentTransition(.numericText())
-                        LazyVStack(spacing: 10) {
+                        VStack(spacing: 10) {
                             ForEach(results) { r in
                                 NavigationLink(value: Route.live(r.asRemote)) {
                                     HStack {

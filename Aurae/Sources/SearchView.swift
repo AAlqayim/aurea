@@ -375,7 +375,7 @@ struct SearchView: View {
                 .padding(.horizontal, 20)
                 .padding(.bottom, 8)
 
-                LazyVStack(spacing: 0) {
+                VStack(spacing: 0) {
                     ForEach(model.visible) { hit in
                         NavigationLink(value: hit.route) { HitRow(hit: hit) }
                             .buttonStyle(PressableStyle(scale: 0.985))
@@ -387,7 +387,6 @@ struct SearchView: View {
                                 HitPreview(hit: hit)
                             }
                             .simultaneousGesture(TapGesture().onEnded { store.remember(search: query) })
-                            .transition(.opacity.combined(with: .offset(y: 6)))
                     }
                 }
                 if model.canLoadMore && !model.visible.isEmpty {

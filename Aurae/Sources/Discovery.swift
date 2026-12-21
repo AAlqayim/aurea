@@ -128,7 +128,7 @@ struct TopChartsView: View {
                     }
                     .padding(.horizontal, 20)
                 } else {
-                    LazyVStack(spacing: 0) {
+                    VStack(spacing: 0) {
                         ForEach(entries) { e in
                             NavigationLink(value: Route.web(e.asWeb)) { TopRow(entry: e) }
                                 .buttonStyle(PressableStyle(scale: 0.985))
@@ -230,7 +230,7 @@ struct SimilarPicker: View {
                                 .font(Theme.label(13)).foregroundStyle(Theme.muted).padding(.horizontal, 20)
                         }
                     } else {
-                        LazyVStack(spacing: 0) {
+                        VStack(spacing: 0) {
                             ForEach(model.hits) { hit in
                                 Button { onPick(hit) } label: { HitRow(hit: hit) }
                                     .buttonStyle(PressableStyle(scale: 0.985))
@@ -288,13 +288,12 @@ struct SimilarView: View {
                     Text("Couldn't find close matches for this one yet.").font(Theme.label(14)).foregroundStyle(Theme.muted)
                         .padding(.horizontal, 20)
                 } else if !items.isEmpty {
-                    LazyVStack(spacing: 0) {
+                    VStack(spacing: 0) {
                         ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                             NavigationLink(value: Route.live(item.asRemote)) {
                                 SimilarRow(item: item, index: i + 1)
                             }
                             .buttonStyle(PressableStyle(scale: 0.985))
-                            .transition(.opacity)
                         }
                     }
                     ScentoCredit()
