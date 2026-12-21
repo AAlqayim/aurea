@@ -263,13 +263,12 @@ actor CommunityService {
             }
         }
         var result: [WebPerfume] = []
-        add(await searchEngines(query, page: page), to: &result)
-        // Too few real matches: search Fragrantica itself and the extra engines too.
+        async let site: [WebPerfume] = page == 0 ? fragranticaSiteSearch(query) : []
+        async let engines = searchEngines(query, page: page)
+        add(await site, to: &result)          // Fragrantica's own search first: it knows every perfume
+        add(await engines, to: &result)
         if page == 0 && result.filter({ $0.fragrantica != nil }).count < 6 {
-            async let site = fragranticaSiteSearch(query)
-            async let more = fallbackEngines("\(query) site:fragrantica.com/perfume")
-            add(await site, to: &result)
-            add(await more, to: &result)
+            add(await fallbackEngines("\(query) site:fragrantica.com/perfume"), to: &result)
         }
         if page == 0 && result.filter({ $0.parfumo != nil }).count < 4 {
             add(await fallbackEngines("\(query) site:parfumo.com/Perfumes"), to: &result)
@@ -299,8 +298,20 @@ actor CommunityService {
         var c = URLComponents(string: "https://www.fragrantica.com/search/")!
         c.queryItems = [URLQueryItem(name: "query", value: query)]
         guard let u = c.url else { return [] }
-        let js = #"(() => { const l = [...document.querySelectorAll('a[href*="/perfume/"]')].map(a => a.href).filter(h => /\/perfume\/[^/]+\/[^/]+-\d+\.html/.test(h)); return l.length ? JSON.stringify([...new Set(l)].slice(0, 30)) : ''; })()"#
-        guard let json = await BrowserLoader.shared.rendered(u, js: js, seconds: 10),
+        // Wait until result links that actually contain the search words appear (the page shows other links first).
+        let words = Normal.words(query).split(separator: " ").filter { $0.count >= 2 }.map { "'\($0)'" }.joined(separator: ",")
+        let js = """
+        (() => {
+          const words = [\(words)];
+          const norm = s => (s || '').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ');
+          const links = [...document.querySelectorAll('a[href*="/perfume/"]')]
+            .filter(a => /\\/perfume\\/[^/]+\\/[^/]+-\\d+\\.html/.test(a.href))
+            .filter(a => { const t = norm(a.href + ' ' + a.textContent); return words.every(w => t.includes(w)); })
+            .map(a => a.href);
+          return links.length ? JSON.stringify([...new Set(links)].slice(0, 40)) : '';
+        })()
+        """
+        guard let json = await BrowserLoader.shared.rendered(u, js: js, seconds: 12),
               let urls = try? JSONDecoder().decode([String].self, from: Data(json.utf8)) else { return [] }
         return urls.compactMap(WebPerfume.init(fragranticaURL:))
     }
@@ -906,10 +917,9 @@ final class BrowserLoader: NSObject, ObservableObject, WKNavigationDelegate {
 /// Keeps the fallback browser inside the window (invisible) so pages run normally.
 struct BrowserHost: UIViewRepresentable {
     func makeUIView(context: Context) -> UIView {
-        let v = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let v = UIView()
         v.isUserInteractionEnabled = false
-        v.alpha = 0.011
-        v.clipsToBounds = true
+        v.backgroundColor = .clear
         attach(to: v)
         return v
     }
@@ -920,7 +930,8 @@ struct BrowserHost: UIViewRepresentable {
         let wv = BrowserLoader.shared.webView
         guard wv.superview !== v else { return }
         wv.removeFromSuperview()
-        wv.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        wv.frame = v.bounds.isEmpty ? CGRect(x: 0, y: 0, width: 390, height: 844) : v.bounds
+        wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         v.addSubview(wv)
     }
 }

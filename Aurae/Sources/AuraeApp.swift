@@ -15,6 +15,11 @@ struct AuraeApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
+                // The background browser lives full-size behind everything so the system doesn't pause its scripts.
+                BrowserHost()
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 // Home is built and laid out underneath from the start, so the reveal has nothing left to load.
                 RootView()
                     .environment(store)

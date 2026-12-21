@@ -55,7 +55,6 @@ struct RootView: View {
             }
         }
         .ignoresSafeArea(.keyboard)
-        .background(BrowserHost().frame(width: 1, height: 1))
         .sheet(isPresented: $browser.verifying) {
             VerificationSheet()
                 .presentationDetents([.large])
