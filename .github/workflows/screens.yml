@@ -1,8 +1,6 @@
 name: Screens
 on:
   workflow_dispatch:
-  push:
-    branches: [upgrade]
 permissions:
   contents: write
 jobs:
