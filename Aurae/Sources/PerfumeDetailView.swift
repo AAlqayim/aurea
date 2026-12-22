@@ -84,12 +84,10 @@ struct PerfumeDetailView: View {
             ForEach(0..<8, id: \.self) { i in
                 FloatingParticle(color: colors[i % colors.count], index: i)
             }
-            FlaconView(seed: p.id.stableSeed,
+            HeroBottle(name: p.name, house: catalog.brandName(p),
                        liquid: (community.palette ?? PaletteStore.get(p.name, catalog.brandName(p)))?.liquid ?? Theme.gradient(for: p),
-                       title: p.name, subtitle: catalog.brandName(p), interactive: true,
-                       cap: (community.palette ?? PaletteStore.get(p.name, catalog.brandName(p)))?.cap)
+                       cap: (community.palette ?? PaletteStore.get(p.name, catalog.brandName(p)))?.cap, photoURL: community.photo)
                 .animation(.smooth(duration: 0.8), value: community.palette)
-                .frame(height: 300)
                 .visualEffect { content, geo in
                     let y = geo.frame(in: .scrollView).minY
                     return content
@@ -120,7 +118,7 @@ struct PerfumeDetailView: View {
                 GlassIcon(symbol: store.compare.contains(p.id) ? "square.split.2x1.fill" : "square.split.2x1")
             }
             ShareCardButton(card: ShareCardView(name: p.name, house: catalog.brandName(p), liquid: Theme.gradient(for: p),
-                                                seed: p.id.stableSeed, accords: p.accords.map(\.name), rating: store.entry(p.id).rating))
+                                                accords: p.accords.map(\.name), rating: store.entry(p.id).rating))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)

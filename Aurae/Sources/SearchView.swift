@@ -291,7 +291,7 @@ struct SearchView: View {
                             ForEach(recentlyViewed, id: \.0) { id, route, name, house in
                                 NavigationLink(value: route) {
                                     VStack(alignment: .leading, spacing: 8) {
-                                        FlaconView(seed: id.stableSeed, liquid: PaletteStore.get(name, house)?.liquid ?? [Theme.gold, Theme.copper],
+                                        FlaconView(liquid: PaletteStore.get(name, house)?.liquid ?? [Theme.gold, Theme.copper],
                                                    title: name, subtitle: house, animated: false, cap: PaletteStore.get(name, house)?.cap)
                                             .frame(width: 60, height: 86)
                                             .frame(maxWidth: .infinity)
@@ -455,7 +455,7 @@ struct HitRow: View {
     let hit: SearchHit
     var body: some View {
         HStack(spacing: 14) {
-            FlaconView(seed: hit.id.stableSeed, liquid: hit.liquid, title: hit.name, subtitle: hit.house, animated: false, cap: hit.palette?.cap)
+            FlaconView(liquid: hit.liquid, title: hit.name, subtitle: hit.house, animated: false, cap: hit.palette?.cap)
                 .frame(width: 40, height: 58)
             VStack(alignment: .leading, spacing: 3) {
                 Text(hit.name).font(Theme.label(16, .medium)).foregroundStyle(Theme.cream).lineLimit(1)
@@ -479,7 +479,7 @@ struct HitPreview: View {
     let hit: SearchHit
     var body: some View {
         VStack(spacing: 14) {
-            FlaconView(seed: hit.id.stableSeed, liquid: hit.liquid, title: hit.name, subtitle: hit.house, animated: false, cap: hit.palette?.cap)
+            FlaconView(liquid: hit.liquid, title: hit.name, subtitle: hit.house, animated: false, cap: hit.palette?.cap)
                 .frame(height: 200)
             Text(hit.house.uppercased()).font(Theme.eyebrow).tracking(2).foregroundStyle(Theme.gold)
             Text(hit.name).font(Theme.display(26)).foregroundStyle(Theme.cream).multilineTextAlignment(.center)
