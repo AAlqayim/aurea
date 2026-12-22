@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     branches: [upgrade]
+permissions:
+  contents: write
 jobs:
   screens:
     runs-on: macos-15
@@ -40,8 +42,9 @@ jobs:
           shot 09-lalawoo 35 -demo -screen search -query lalawoo
           shot 10-top 20 -demo -screen top
           shot 11-more 5 -demo -screen more
-      - uses: actions/upload-artifact@v4
+      - name: Put screenshots on a temporary branch
         if: always()
-        with:
-          name: screens
-          path: shots
+        run: |
+          cd shots && for f in *.png; do sips -Z 1100 "$f" >/dev/null; done
+          git init -q -b screens && git add . && git -c user.name=ci -c user.email=ci@example.com commit -qm "screens"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" screens
