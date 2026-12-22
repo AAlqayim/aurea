@@ -177,8 +177,7 @@ private struct TopRow: View {
                 .frame(width: 30, alignment: .trailing)
                 .monospacedDigit()
             let pal = PaletteStore.get(entry.name, entry.house)
-            FlaconView(seed: Normal.key(entry.name, entry.house).stableSeed,
-                       liquid: pal?.liquid ?? [Theme.gold, Theme.copper],
+            FlaconView(liquid: pal?.liquid ?? [Theme.gold, Theme.copper],
                        title: entry.name, subtitle: entry.house, animated: false, cap: pal?.cap)
                 .frame(width: 38, height: 56)
             VStack(alignment: .leading, spacing: 3) {
@@ -378,8 +377,7 @@ private struct SimilarRow: View {
     let index: Int
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            FlaconView(seed: (item.name + (item.house ?? "")).stableSeed,
-                       liquid: [Theme.color(forScentoFamily: item.family ?? ""), Theme.copper],
+            FlaconView(liquid: [Theme.color(forScentoFamily: item.family ?? ""), Theme.copper],
                        title: item.name, subtitle: item.house ?? "", animated: false)
                 .frame(width: 40, height: 58)
             VStack(alignment: .leading, spacing: 4) {

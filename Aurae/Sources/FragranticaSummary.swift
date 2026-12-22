@@ -59,6 +59,7 @@ final class CommunityModel {
                 if let pal { palette = pal }
             }
             if let pal { PaletteStore.set(pal, name, house) }
+            BottlePhotos.shared.save(data, name, house)
             return
         }
     }
@@ -169,10 +170,11 @@ struct CommunityPanel: View {
     let model: CommunityModel
     @State private var open: URL?
     @State private var picker: LinkPicker.Site?
+    @AppStorage(BottlePhotos.preference) private var photos = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
-            if let photo = model.photo, let data = model.photoData, let ui = UIImage(data: data) {
+            if !photos, let photo = model.photo, let data = model.photoData, let ui = UIImage(data: data) {
                 RealBottle(url: photo, image: Image(uiImage: ui), source: model.links?.fragrantica) { open = $0 }
                     .transition(.opacity.combined(with: .offset(y: 12)))
             }
@@ -614,9 +616,7 @@ struct WebPerfumeView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 32) {
-                FlaconView(seed: perfume.id.stableSeed, liquid: liquid, title: displayName, subtitle: perfume.house,
-                           interactive: true, cap: model.palette?.cap)
-                    .frame(height: 300)
+                HeroBottle(name: displayName, house: perfume.house, liquid: liquid, cap: model.palette?.cap, photoURL: model.photo)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 8)
                     .animation(.smooth(duration: 0.8), value: model.palette)
@@ -661,13 +661,16 @@ struct WebPerfumeView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 CompareButton(id: perfume.asRemote.id)
-                ShareCardButton(card: ShareCardView(name: displayName, house: perfume.house, liquid: liquid, seed: perfume.id.stableSeed,
+                ShareCardButton(card: ShareCardView(name: displayName, house: perfume.house, liquid: liquid,
                                                     accords: model.accordNames, rating: store.entry(perfume.asRemote.id).rating))
             }
         }
         .task {
             let id = perfume.asRemote.id
-            model.onUpdate = { [model] in FactsStore.shared.record(id, name: perfume.name, house: perfume.house, from: model) }
+            model.onUpdate = { [model] in
+                if let n = model.properName { BottleKey.link(n, to: perfume.name, house: perfume.house) }
+                FactsStore.shared.record(id, name: perfume.name, house: perfume.house, from: model)
+            }
             store.register(perfume.asRemote)
             store.viewed(perfume.asRemote.id)
             await model.load(name: perfume.name, house: perfume.house,
@@ -868,9 +871,11 @@ enum PaletteStore {
               let v = try? JSONDecoder().decode([String: BottlePalette].self, from: d) else { return [:] }
         return v
     }()
-    static func get(_ name: String, _ house: String) -> BottlePalette? { memory[Normal.key(name, house)] }
-    static func set(_ p: BottlePalette, _ name: String, _ house: String) {
-        memory[Normal.key(name, house)] = p
+    @MainActor static func get(_ name: String, _ house: String) -> BottlePalette? {
+        memory[BottleKey.of(name, house)] ?? memory[Normal.key(name, house)]
+    }
+    @MainActor static func set(_ p: BottlePalette, _ name: String, _ house: String) {
+        memory[BottleKey.of(name, house)] = p
         if let d = try? JSONEncoder().encode(memory) { UserDefaults.standard.set(d, forKey: key) }
     }
 }

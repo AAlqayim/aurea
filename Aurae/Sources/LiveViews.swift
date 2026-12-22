@@ -177,7 +177,7 @@ struct LivePerfumeView: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 CompareButton(id: userId)
                 ShareCardButton(card: ShareCardView(name: ref.name, house: ref.house, liquid: liveColors,
-                                                    seed: (ref.name + ref.house).stableSeed, accords: [], rating: store.entry(userId).rating))
+                                                    accords: [], rating: store.entry(userId).rating))
             }
         }
         .task { await load() }
@@ -190,9 +190,10 @@ struct LivePerfumeView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
-            LiveBottle(name: ref.name, house: ref.house, family: ref.family, interactive: true, palette: community.palette)
+            HeroBottle(name: ref.name, house: ref.house,
+                       liquid: (community.palette ?? PaletteStore.get(ref.name, ref.house))?.liquid ?? liveColors,
+                       cap: (community.palette ?? PaletteStore.get(ref.name, ref.house))?.cap, photoURL: community.photo)
                 .animation(.smooth(duration: 0.8), value: community.palette)
-                .frame(height: 260)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 10)
             if !ref.house.isEmpty {
@@ -425,7 +426,7 @@ struct LiveBottle: View {
     var body: some View {
         let c = Theme.color(forScentoFamily: family)
         let pal = palette ?? PaletteStore.get(name, house)
-        FlaconView(seed: (name + house).stableSeed, liquid: pal?.liquid ?? [c, c.opacity(0.75), Theme.copper.opacity(0.8)],
+        FlaconView(liquid: pal?.liquid ?? [c, c.opacity(0.75), Theme.copper.opacity(0.8)],
                    title: name, subtitle: house, animated: animated, interactive: interactive, cap: pal?.cap)
     }
 }

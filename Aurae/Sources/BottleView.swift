@@ -12,7 +12,6 @@ struct BottleView: View {
         let house = Catalog.shared.brandName(perfume)
         let pal = PaletteStore.get(perfume.name, house)
         FlaconView(
-            seed: perfume.id.stableSeed,
             liquid: pal.map(\.liquid) ?? Theme.gradient(for: perfume),
             title: perfume.name,
             subtitle: house,
@@ -52,13 +51,18 @@ final class TiltMotion: ObservableObject {
 }
 
 struct FlaconView: View {
-    let seed: UInt64
     let liquid: [Color]
     let title: String
     let subtitle: String
     var animated = true
     var interactive = false
     var cap: CapTone? = nil
+    /// Off where the drawing itself is wanted, such as share cards.
+    var allowPhoto = true
+    @AppStorage(BottlePhotos.preference) private var photos = true
+
+    /// Same perfume, same bottle, on every screen.
+    private var seed: UInt64 { BottleKey.seed(title, subtitle) }
 
     @State private var drag: CGSize = .zero
     @State private var appeared = false
@@ -69,6 +73,14 @@ struct FlaconView: View {
     private var fill: Double { 0.58 + Double((seed >> 13) % 28) / 100 }
 
     var body: some View {
+        if allowPhoto, photos, let img = BottlePhotos.shared.image(title, subtitle) {
+            PhotoTile(image: img).accessibilityLabel("\(title) by \(subtitle)")
+        } else {
+            drawing
+        }
+    }
+
+    private var drawing: some View {
         Group {
             if animated {
                 TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in

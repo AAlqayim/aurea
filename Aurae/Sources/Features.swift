@@ -249,13 +249,12 @@ struct ShareCardView: View {
     let name: String
     let house: String
     let liquid: [Color]
-    let seed: UInt64
     let accords: [String]
     let rating: Int
 
     var body: some View {
         VStack(spacing: 18) {
-            FlaconView(seed: seed, liquid: liquid, title: name, subtitle: house, animated: false)
+            FlaconView(liquid: liquid, title: name, subtitle: house, animated: false, allowPhoto: false)
                 .frame(height: 300)
             VStack(spacing: 6) {
                 Text(house.uppercased()).font(.system(size: 13, weight: .semibold)).tracking(2.5).foregroundStyle(Theme.gold)
