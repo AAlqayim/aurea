@@ -33,11 +33,8 @@ jobs:
           }
           sudo systemsetup -settimezone Asia/Bahrain >/dev/null 2>&1 || true
           shot 01-perfume 35 -demo -screen perfume
-          shot 02-shelf 5 -demo -screen shelf
-          shot 03-shelf-again 5 -demo -screen shelf
-          shot 04-drawn-page 20 -demo -screen web -aurae.bottles.photos NO
-          shot 05-drawn-shelf 5 -demo -screen shelf -aurae.bottles.photos NO
-          shot 06-normal-launch 8
+          shot 02-drawn 12 -demo -screen perfume -aurae.bottles.photos NO
+          shot 03-shelf 6 -demo -screen shelf
       - name: Put screenshots on a temporary branch
         if: always()
         run: |

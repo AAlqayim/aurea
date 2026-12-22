@@ -89,7 +89,7 @@ struct PerfumeDetailView: View {
                        cap: (community.palette ?? PaletteStore.get(p.name, catalog.brandName(p)))?.cap, photoURL: community.photo)
                 .animation(.smooth(duration: 0.8), value: community.palette)
                 .visualEffect { content, geo in
-                    let y = geo.frame(in: .scrollView).minY
+                    let y = geo.frame(in: .scrollView).minY - 50 // 50 is where it rests
                     return content
                         .scaleEffect(y > 0 ? 1 + y / 600 : max(0.75, 1 + y / 900))
                         .offset(y: y > 0 ? -y / 2 : -y / 3)
@@ -98,7 +98,7 @@ struct PerfumeDetailView: View {
         }
         .frame(height: 350)
         .frame(maxWidth: .infinity)
-        .padding(.top, 82)
+        .padding(.top, 38)
     }
 
     private func topBar(_ p: Perfume) -> some View {
