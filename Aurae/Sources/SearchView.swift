@@ -5,6 +5,7 @@ struct SearchHit: Identifiable, Hashable {
     let id: String
     var name: String
     var house: String
+    var order = Int.max
     var local: Perfume?
     var scento: ScentoRef?
     var web: WebPerfume?
@@ -127,7 +128,7 @@ final class SearchModel {
         func upsert(_ name: String, _ house: String, _ apply: (inout SearchHit) -> Void) {
             // Merge with an existing hit for the same perfume (same name, overlapping house).
             let key = existingKey(name, house, in: byKey) ?? Normal.key(name, house)
-            var hit = byKey[key] ?? SearchHit(id: key, name: name, house: house)
+            var hit = byKey[key] ?? SearchHit(id: key, name: name, house: house, order: byKey.count)
             apply(&hit)
             byKey[key] = hit
         }
@@ -156,7 +157,10 @@ final class SearchModel {
         }
 
         let q = Normal.words(query)
-        let ranked = byKey.values.sorted { a, b in rank(a, q) > rank(b, q) }
+        let ranked = byKey.values.sorted { a, b in
+            let ra = rank(a, q), rb = rank(b, q)
+            return ra == rb ? a.order < b.order : ra > rb
+        }
         withAnimation(.smooth(duration: 0.35)) {
             hits = Array(ranked.prefix(120))
             houses = Array(newHouses.prefix(8))

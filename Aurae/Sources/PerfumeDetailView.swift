@@ -79,7 +79,8 @@ struct PerfumeDetailView: View {
 
     private func hero(_ p: Perfume, colors: [Color]) -> some View {
         ZStack {
-            RadialGradient(colors: [colors[0].opacity(0.55), .clear], center: .center, startRadius: 10, endRadius: 260)
+            // Ends inside its own frame, so the glow never shows an edge.
+            RadialGradient(colors: [(community.palette?.color ?? colors[0]).opacity(0.26), .clear], center: .center, startRadius: 0, endRadius: 185)
             ForEach(0..<8, id: \.self) { i in
                 FloatingParticle(color: colors[i % colors.count], index: i)
             }

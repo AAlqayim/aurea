@@ -13,9 +13,12 @@ final class WeatherModel {
     private let key = "aurae.weather.v1"
     private let placeKey = "aurae.weather.place"
 
+    /// Chosen city, else the time zone's ("Asia/Bahrain"). Zones without a city, like "GMT", give none.
     var place: String {
-        UserDefaults.standard.string(forKey: placeKey)
-            ?? TimeZone.current.identifier.split(separator: "/").last.map { $0.replacingOccurrences(of: "_", with: " ") } ?? "London"
+        if let p = UserDefaults.standard.string(forKey: placeKey) { return p }
+        let zone = TimeZone.current.identifier
+        guard zone.contains("/"), !zone.hasPrefix("Etc/"), let city = zone.split(separator: "/").last else { return "" }
+        return city.replacingOccurrences(of: "_", with: " ")
     }
 
     private init() {
@@ -24,6 +27,7 @@ final class WeatherModel {
     }
 
     func refresh(force: Bool = false) async {
+        guard !place.isEmpty else { return }
         if !force, let r = reading, Date().timeIntervalSince(r.at) < 1800 { return }
         if let r = await Self.fetch(place) { store(r) } else { failed = reading == nil }
     }

@@ -93,10 +93,11 @@ final class FactsStore {
     }
 
     /// Quietly fills in perfumes that were shelved or rated before Aurae kept facts. Never opens the browser.
-    func catchUp(_ store: UserStore) async {
-        guard !catchingUp, !Demo.isOn else { return }
-        let missing = store.data.filter { !$0.value.shelves.isEmpty || $0.value.rating > 0 }.map(\.key)
-            .filter { Catalog.shared.perfume($0) == nil && !(all[$0]?.isUseful ?? false) && !attempted.contains($0) }
+    func catchUp(_ store: UserStore, only ids: [String]? = nil) async {
+        guard !catchingUp, ids != nil || !Demo.isOn else { return }
+        let candidates = ids ?? store.data.filter { !$0.value.shelves.isEmpty || $0.value.rating > 0 }.map(\.key)
+        let missing = candidates
+            .filter { !attempted.contains($0) && (all[$0]?.fragrantica == nil && all[$0]?.parfumo == nil) }
             .prefix(15)
         guard !missing.isEmpty else { return }
         catchingUp = true
@@ -104,7 +105,8 @@ final class FactsStore {
         for id in missing {
             if Task.isCancelled { return }
             attempted.insert(id)
-            guard let ref = store.remoteRef(id) else { continue }
+            guard let ref = store.remoteRef(id) ?? Catalog.shared.perfume(id).map({
+                RemoteRef(slug: "", name: $0.name, house: Catalog.shared.brandName($0), family: "") }) else { continue }
             await Background.$quiet.withValue(true) {
                 var f = all[id] ?? ScentFacts(name: ref.name, house: ref.house)
                 let links = await CommunityService.shared.links(name: ref.name, house: ref.house)
@@ -312,7 +314,7 @@ enum Layering {
 struct LayeringView: View {
     @Environment(UserStore.self) private var store
     var body: some View {
-        let owned = store.owned
+        let owned = store.enjoyed
         let pairs = Layering.pairs(owned)
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
@@ -395,6 +397,9 @@ extension ShelfItem {
 }
 
 extension UserStore {
+    /// Owned perfumes, leaving out the ones rated one or two stars.
+    var enjoyed: [ShelfItem] { owned.filter { let r = entry($0.id).rating; return r == 0 || r > 2 } }
+
     var owned: [ShelfItem] {
         var seen = Set<String>()
         return (items(on: .signature) + items(on: .have)).filter { seen.insert($0.id).inserted }

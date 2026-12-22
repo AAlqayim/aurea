@@ -15,7 +15,7 @@ struct DiscoverView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
                 header.appearIn()
-                heroCarousel.appearIn(0.05)
+                if Demo.screen != "foryou" { heroCarousel.appearIn(0.05) }
                 TodaysPick()
                 ForYou()
 

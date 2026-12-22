@@ -64,7 +64,7 @@ struct TodaysPick: View {
     @State private var editPlace = false
 
     private var ranked: [(ShelfItem, String?)] {
-        store.owned.map { i -> (ShelfItem, Double, String?) in
+        store.enjoyed.map { i -> (ShelfItem, Double, String?) in
             let f = Mood.fit(i)
             var s = f.score + Double(store.entry(i.id).rating) * 0.12
             if let last = store.wearLog[i.id]?.max(), !Calendar.current.isDateInToday(last), Date().timeIntervalSince(last) < 2 * 86400 { s -= 2 }
@@ -85,7 +85,7 @@ struct TodaysPick: View {
                     Text(worn ? "Wearing today" : "Today's pick").font(Theme.display(24)).foregroundStyle(Theme.cream)
                     Spacer()
                     Button { editPlace = true } label: {
-                        Text(Mood.context).font(Theme.label(13)).foregroundStyle(Theme.muted).contentTransition(.numericText())
+                        Text(Mood.context).font(Theme.label(13)).foregroundStyle(Theme.muted).lineLimit(1).contentTransition(.numericText())
                     }
                     .accessibilityHint("Changes the weather city")
                 }
@@ -201,7 +201,7 @@ struct WearDiary: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("Wear diary").font(Theme.display(20)).foregroundStyle(Theme.cream)
                 Spacer()
-                Text("\(days.count) days in 5 weeks").font(Theme.label(12, .semibold)).foregroundStyle(Theme.gold)
+                Text("\(days.count) day\(days.count == 1 ? "" : "s") in 5 weeks").font(Theme.label(12, .semibold)).foregroundStyle(Theme.gold)
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 7), spacing: 5) {
                 ForEach(Array(cells.enumerated()), id: \.offset) { i, d in

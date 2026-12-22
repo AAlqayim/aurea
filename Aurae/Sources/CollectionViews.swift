@@ -374,7 +374,7 @@ struct CompareView: View {
                         Text(r == 0 ? "\u{2013}" : String(repeating: "\u{2605}", count: r)).foregroundStyle(Theme.gold)
                     }
                     if entries.contains(where: { $0.facts?.fragrantica == nil && $0.facts?.parfumo == nil }) {
-                        Text("A dash means the figure hasn't been read yet. Open that perfume once to fill it in.")
+                        Text(FactsStore.shared.catchingUp ? "Reading the missing figures\u{2026}" : "A dash means the figure couldn't be read here. Opening that perfume usually fills it in.")
                             .font(Theme.label(12)).foregroundStyle(Theme.muted).padding(.top, 14)
                     }
                     Button("Clear comparison") { withAnimation { store.clearCompare() } }
@@ -387,6 +387,7 @@ struct CompareView: View {
         .background(AmbientBackground())
         .navigationTitle("Compare")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: store.compare) { await FactsStore.shared.catchUp(store, only: store.compare) }
     }
 
     private func figure(_ s: String?) -> some View {

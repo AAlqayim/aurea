@@ -21,8 +21,8 @@ enum Demo {
     @MainActor static func seed(_ store: UserStore) {
         guard isOn else { return }
         let ids = Catalog.shared.perfumes.map(\.id)
-        func id(_ s: String) -> String? { ids.first { $0.hasSuffix(s) } }
-        for (s, stars) in [("oud-wood", 5), ("tobacco-vanille", 5), ("baccarat-rouge-540", 4), ("acqua-di-gio", 4), ("khamrah", 4), ("sauvage", 2), ("terre-d-hermes", 0)] {
+        func id(_ s: String) -> String? { ids.first { $0.hasSuffix(s) } ?? ids.first { $0.contains(s) } }
+        for (s, stars) in [("oud-wood", 5), ("tobacco-vanille", 5), ("baccarat-rouge-540", 4), ("acqua-di-gi", 4), ("khamrah", 4), ("sauvage", 2), ("terre-d-hermes", 0)] {
             guard let i = id(s) else { continue }
             store.toggle(.have, i)
             if stars > 0 { store.setRating(stars, i) }
