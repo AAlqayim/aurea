@@ -29,9 +29,9 @@ struct SearchHit: Identifiable, Hashable {
         local?.gender ?? web?.gender
     }
 
-    var palette: BottlePalette? { PaletteStore.get(name, house) }
+    @MainActor var palette: BottlePalette? { PaletteStore.get(name, house) }
 
-    var liquid: [Color] {
+    @MainActor var liquid: [Color] {
         if let p = palette { return p.liquid }
         if let local { return Theme.gradient(for: local) }
         if let f = scento?.family { return [Theme.color(forScentoFamily: f), Theme.copper] }
