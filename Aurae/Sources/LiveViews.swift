@@ -174,7 +174,8 @@ struct LivePerfumeView: View {
         .background(AmbientBackground(colors: liveColors))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                CompareButton(id: userId)
                 ShareCardButton(card: ShareCardView(name: ref.name, house: ref.house, liquid: liveColors,
                                                     seed: (ref.name + ref.house).stableSeed, accords: [], rating: store.entry(userId).rating))
             }
@@ -207,6 +208,7 @@ struct LivePerfumeView: View {
             Text(ref.name).font(Theme.display(38)).foregroundStyle(Theme.cream)
             ShelfButtons(perfumeId: userId)
             LikeRating(perfumeId: userId)
+            TasteMatchCard(id: userId)
         }
         .padding(.horizontal, 20)
         .appearIn()
@@ -265,7 +267,10 @@ struct LivePerfumeView: View {
 
             CommunityPanel(name: ref.name, house: ref.house, model: community)
             FindSimilarButton(name: ref.name, house: ref.house)
-                .task { await community.load(name: ref.name, house: ref.house) }
+                .task {
+                    community.onUpdate = { [community] in FactsStore.shared.record(userId, name: ref.name, house: ref.house, from: community) }
+                    await community.load(name: ref.name, house: ref.house)
+                }
 
 
 
@@ -473,7 +478,7 @@ struct LiveCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(ref.house.uppercased()).font(Theme.label(10, .semibold)).tracking(1.2).foregroundStyle(Theme.gold).lineLimit(1)
                     Text(ref.name).font(Theme.display(16)).foregroundStyle(Theme.cream).lineLimit(1)
-                    Text(ref.family.isEmpty ? "Live" : ref.family).font(Theme.label(12)).foregroundStyle(Theme.muted).lineLimit(1)
+                    Text(ref.family.isEmpty ? (FactsStore.shared.facts(ref.id)?.accords.first?.name.capitalized ?? " ") : ref.family).font(Theme.label(12)).foregroundStyle(Theme.muted).lineLimit(1)
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 12)

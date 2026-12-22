@@ -55,6 +55,11 @@ struct RootView: View {
             }
         }
         .ignoresSafeArea(.keyboard)
+        .onAppear {
+            guard Demo.isOn else { return }
+            if let t = Demo.tab { tab = t }
+            if let r = Demo.route { var p = NavigationPath(); p.append(r); paths[.discover] = p }
+        }
         .sheet(isPresented: $browser.verifying) {
             VerificationSheet()
                 .presentationDetents([.large])
@@ -101,6 +106,7 @@ struct RouteDestination: View {
             }
         case .web(let p): WebPerfumeView(perfume: p)
         case .top: TopChartsView()
+        case .layering: LayeringView()
         case .similar(let name, let house): SimilarView(name: name, house: house)
         case .liveHouse(let name): LiveHouseView(name: name)
         case .liveFamily(let id): LiveFamilyView(familyId: id)

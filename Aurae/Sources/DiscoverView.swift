@@ -22,7 +22,7 @@ struct DiscoverView: View {
                 if !store.recent.isEmpty {
                     VStack(alignment: .leading, spacing: 14) {
                         SectionHeader(title: "Recently viewed")
-                        HorizontalShelf(perfumes: store.recent.compactMap(catalog.perfume))
+                        ItemShelf(items: store.recent.compactMap { ShelfItem(id: $0, store: store) })
                     }
                     .appearIn(0.1)
                 }
@@ -59,6 +59,10 @@ struct DiscoverView: View {
         .background(AmbientBackground(colors: heroColors).animation(.easeInOut(duration: 1.2), value: heroIndex))
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { if heroIndex == nil { heroIndex = hero.first?.id } }
+        .task {
+            try? await Task.sleep(for: .seconds(6))
+            await FactsStore.shared.catchUp(store)
+        }
     }
 
     private var header: some View {

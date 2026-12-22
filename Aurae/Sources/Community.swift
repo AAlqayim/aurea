@@ -8,6 +8,11 @@ import ImageIO
 // Only aggregate numbers, note/accord names, the year and (Fragrantica) the bottle photo address are kept.
 // No review text is read or stored. Pages are fetched directly; a hidden browser is only a fallback.
 
+/// Marks quiet background work, which must never open the browser or a verification sheet.
+enum Background {
+    @TaskLocal static var quiet = false
+}
+
 struct FragranticaData: Codable, Hashable {
     var url: String
     var rating: Double?
@@ -233,7 +238,7 @@ actor CommunityService {
             } catch {
                 // fall through to the browser
             }
-            guard allowBrowser else { throw CommunityError.blocked }
+            guard allowBrowser, !Background.quiet else { throw CommunityError.blocked }
             return try await BrowserLoader.shared.html(url)
         }
         inflight[key] = task
@@ -248,10 +253,13 @@ actor CommunityService {
     // MARK: Search engines → perfume page links
 
     /// Finds Fragrantica and Parfumo perfume pages for a free-text query.
-    func webSearch(_ query: String, page: Int = 0) async -> [WebPerfume] {
-        let cacheKey = "web3|\(Normal.words(query))|\(page)"
+    /// `onPartial` receives the merged list each time another source answers, so results show as they arrive.
+    func webSearch(_ query: String, page: Int = 0,
+                   onPartial: (@MainActor @Sendable ([WebPerfume]) -> Void)? = nil) async -> [WebPerfume] {
+        let cacheKey = "web4|\(Normal.words(query))|\(page)"
         if let c = CommunityCache.get(cacheKey, [WebPerfume].self), !c.isEmpty { return c }
-        func add(_ list: [WebPerfume], to result: inout [WebPerfume]) {
+        var result: [WebPerfume] = []
+        func add(_ list: [WebPerfume]) {
             for p in list where Self.relevant(p, to: query) {
                 if let i = result.firstIndex(where: { $0.id == p.id }) {
                     result[i].fragrantica = result[i].fragrantica ?? p.fragrantica
@@ -262,26 +270,34 @@ actor CommunityService {
                 }
             }
         }
-        var result: [WebPerfume] = []
-        async let site: [WebPerfume] = page == 0 ? fragranticaSiteSearch(query) : []
-        async let engines = searchEngines(query, page: page)
-        add(await site, to: &result)          // Fragrantica's own search first: it knows every perfume
-        add(await engines, to: &result)
+        // Every source runs at once; whichever answers first is shown first.
+        var siteAnswered = page > 0
+        await withTaskGroup(of: (Bool, [WebPerfume]).self) { g in
+            if page == 0 { g.addTask { (true, await self.fragranticaSiteSearch(query)) } }
+            g.addTask { (false, await self.searchEngines(query, page: page)) }
+            for await (isSite, list) in g {
+                if isSite && !list.isEmpty { siteAnswered = true }
+                add(list)
+                if let onPartial, !result.isEmpty, !Task.isCancelled { await onPartial(result) }
+            }
+        }
+        if Task.isCancelled { return result }
         if page == 0 && result.filter({ $0.fragrantica != nil }).count < 6 {
-            add(await fallbackEngines("\(query) site:fragrantica.com/perfume"), to: &result)
+            add(await fallbackEngines("\(query) site:fragrantica.com/perfume"))
         }
         if page == 0 && result.filter({ $0.parfumo != nil }).count < 4 {
-            add(await fallbackEngines("\(query) site:parfumo.com/Perfumes"), to: &result)
+            add(await fallbackEngines("\(query) site:parfumo.com/Perfumes"))
         }
+        // A search that was cut short must never be remembered as the full answer.
+        if Task.isCancelled { return result }
         for p in result { if let f = p.fragrantica { learn(fromFragranticaURL: f) } }
-        // Remember each perfume's pages so its detail view doesn't need to search again.
         for p in result where p.fragrantica != nil || p.parfumo != nil {
             let k = "links|" + Normal.key(p.name, p.house)
             if CommunityCache.get(k, CommunityLinksFound.self) == nil {
                 CommunityCache.set(k, CommunityLinksFound(fragrantica: p.fragrantica, parfumo: p.parfumo))
             }
         }
-        if !result.isEmpty { CommunityCache.set(cacheKey, result) }
+        if siteAnswered && !result.isEmpty { CommunityCache.set(cacheKey, result) }
         return result
     }
 
@@ -297,7 +313,7 @@ actor CommunityService {
     func fragranticaSiteSearch(_ query: String) async -> [WebPerfume] {
         var c = URLComponents(string: "https://www.fragrantica.com/search/")!
         c.queryItems = [URLQueryItem(name: "query", value: query)]
-        guard let u = c.url else { return [] }
+        guard let u = c.url, !Background.quiet else { return [] }
         // Wait until result links that actually contain the search words appear (the page shows other links first).
         let words = Normal.words(query).split(separator: " ").filter { $0.count >= 2 }.map { "'\($0)'" }.joined(separator: ",")
         let js = """
@@ -857,12 +873,19 @@ final class BrowserLoader: NSObject, ObservableObject, WKNavigationDelegate {
 
     /// Loads a page with scripts running and polls `js` until it returns a non-empty string.
     func rendered(_ url: URL, js: String, seconds: Int = 14) async -> String? {
-        while busy { try? await Task.sleep(for: .milliseconds(200)) }
+        // An outdated request (you kept typing) gives up its place instead of holding the queue.
+        while busy {
+            if Task.isCancelled { return nil }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        if Task.isCancelled { return nil }
         busy = true
         defer { busy = false }
+        webView.stopLoading()
         webView.load(URLRequest(url: url))
-        for _ in 0..<(seconds * 2) {
-            try? await Task.sleep(for: .milliseconds(500))
+        for _ in 0..<(seconds * 3) {
+            try? await Task.sleep(for: .milliseconds(333))
+            if Task.isCancelled { webView.stopLoading(); return nil }
             if let r = try? await webView.evaluateJavaScript(js) as? String, !r.isEmpty { return r }
         }
         return nil
@@ -875,11 +898,14 @@ final class BrowserLoader: NSObject, ObservableObject, WKNavigationDelegate {
         webView.load(URLRequest(url: url))
         await withTaskGroup(of: Void.self) { g in
             g.addTask { @MainActor in await withCheckedContinuation { self.finish = $0 } }
-            g.addTask { try? await Task.sleep(for: .seconds(12)) }
+            g.addTask { @MainActor in
+                try? await Task.sleep(for: .seconds(12))
+                self.resumeFinish()
+            }
             await g.next()
+            self.resumeFinish()
             g.cancelAll()
         }
-        resumeFinish()
         for i in 0..<16 {
             let h = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
             if !h.isEmpty && !CommunityService.isChallenge(h) { return h }

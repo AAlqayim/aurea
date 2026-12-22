@@ -1,0 +1,44 @@
+name: Screens
+on: workflow_dispatch
+jobs:
+  screens:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen generate
+      - name: Build for simulator
+        run: |
+          xcodebuild -project Aurae.xcodeproj -scheme Aurae -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build > xcodebuild.log 2>&1 || true
+          grep -E "error:|BUILD" xcodebuild.log | sort -u | head -60
+          test -d build/Build/Products/Debug-iphonesimulator/Aurae.app
+      - name: Take screenshots
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone 16 Pro')][-1])")
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Aurae.app
+          mkdir -p shots
+          shot() { # name wait args...
+            n=$1; w=$2; shift 2
+            xcrun simctl terminate "$UDID" com.aalqayim.aurae 2>/dev/null || true
+            xcrun simctl launch "$UDID" com.aalqayim.aurae "$@" || echo "LAUNCH FAILED $n"
+            sleep "$w"; xcrun simctl io "$UDID" screenshot "shots/$n.png"
+            xcrun simctl spawn "$UDID" launchctl list | grep -q aurae && echo "$n running" || echo "$n CRASHED"
+          }
+          shot 01-home 25 -demo
+          shot 02-shelf 6 -demo -screen shelf
+          shot 03-insights 8 -demo -screen insights
+          shot 04-layering 6 -demo -screen layering
+          shot 05-compare 6 -demo -screen compare
+          shot 06-perfume 30 -demo -screen perfume
+          shot 07-web 45 -demo -screen web
+          shot 08-fantasy 35 -demo -screen search -query fantasy
+          shot 09-lalawoo 35 -demo -screen search -query lalawoo
+          shot 10-top 20 -demo -screen top
+          shot 11-more 5 -demo -screen more
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: shots

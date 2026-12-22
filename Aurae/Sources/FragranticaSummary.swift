@@ -76,6 +76,8 @@ final class CommunityModel {
     }
 
     private var started = false
+    /// Called whenever another source has been read.
+    var onUpdate: (() -> Void)?
 
     func load(name: String, house: String, known: CommunityLinksFound? = nil) async {
         guard !started else { return }
@@ -120,11 +122,13 @@ final class CommunityModel {
         do {
             let d = try await withTimeout(30) { try await CommunityService.shared.fragrantica(url) }
             withAnimation(Theme.spring) { fragrantica = .ready(d) }
+            onUpdate?()
             if !d.hasPerformance {
                 votesLoading = true
                 let full = await CommunityService.shared.fragranticaVotes(d)
                 votesLoading = false
                 withAnimation(.smooth(duration: 0.5)) { fragrantica = .ready(full) }
+                onUpdate?()
             }
         } catch {
             withAnimation(Theme.spring) { fragrantica = .failed(error.localizedDescription) }
@@ -136,6 +140,7 @@ final class CommunityModel {
         do {
             let d = try await withTimeout(40) { try await CommunityService.shared.parfumo(url) }
             withAnimation(Theme.spring) { parfumo = .ready(d) }
+            onUpdate?()
         } catch {
             withAnimation(Theme.spring) { parfumo = .failed(error.localizedDescription) }
         }
@@ -632,6 +637,7 @@ struct WebPerfumeView: View {
                     }
                     ShelfButtons(perfumeId: perfume.asRemote.id)
                     LikeRating(perfumeId: perfume.asRemote.id)
+                    TasteMatchCard(id: perfume.asRemote.id)
                 }
                 .padding(.horizontal, 20)
 
@@ -652,7 +658,16 @@ struct WebPerfumeView: View {
         .scrollIndicators(.hidden)
         .background(AmbientBackground(colors: liquid))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                CompareButton(id: perfume.asRemote.id)
+                ShareCardButton(card: ShareCardView(name: displayName, house: perfume.house, liquid: liquid, seed: perfume.id.stableSeed,
+                                                    accords: model.accordNames, rating: store.entry(perfume.asRemote.id).rating))
+            }
+        }
         .task {
+            let id = perfume.asRemote.id
+            model.onUpdate = { [model] in FactsStore.shared.record(id, name: perfume.name, house: perfume.house, from: model) }
             store.register(perfume.asRemote)
             store.viewed(perfume.asRemote.id)
             await model.load(name: perfume.name, house: perfume.house,

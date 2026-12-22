@@ -144,6 +144,7 @@ final class UserStore {
     }()
 
     init() {
+        if Demo.isOn { return }
         if let raw = try? Data(contentsOf: url),
            let snap = try? JSONDecoder().decode(Snapshot.self, from: raw) {
             data = snap.data
@@ -161,7 +162,24 @@ final class UserStore {
         }
     }
 
+    // MARK: Backup
+
+    func backup() -> Data? {
+        let snap = Snapshot(data: data, reviews: reviews, recent: recent, compare: compare, remote: remote, wearLog: wearLog, searches: searches)
+        return try? JSONEncoder().encode(snap)
+    }
+
+    /// Replaces everything with a backup file. Returns the number of perfumes in it, or nil if the file isn't one.
+    func restore(_ raw: Data) -> Int? {
+        guard let s = try? JSONDecoder().decode(Snapshot.self, from: raw) else { return nil }
+        data = s.data; reviews = s.reviews; recent = s.recent; compare = s.compare
+        remote = s.remote ?? [:]; wearLog = s.wearLog ?? [:]; searches = s.searches ?? []
+        save()
+        return s.data.filter { !$0.value.shelves.isEmpty || $0.value.rating > 0 }.count
+    }
+
     private func save() {
+        guard !Demo.isOn else { return }
         let snap = Snapshot(data: data, reviews: reviews, recent: recent, compare: compare, remote: remote, wearLog: wearLog, searches: searches)
         if let raw = try? JSONEncoder().encode(snap) {
             try? raw.write(to: url, options: .atomic)

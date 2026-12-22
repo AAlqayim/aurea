@@ -73,6 +73,8 @@ final class SearchModel {
         page = 0
         canLoadMore = false
         guard q.count >= 2 else {
+            scentoLoading = false
+            webLoading = false
             withAnimation(.smooth) { hits = []; houses = []; notes = [] }
             return
         }
@@ -83,17 +85,27 @@ final class SearchModel {
 
         scentoLoading = true
         webLoading = q.count >= 3
-        async let scento: [ScentoRef] = (try? await ScentoAPI.shared.search(q, kind: "any").detail.matches) ?? []
-        async let web: [WebPerfume] = q.count >= 3 ? await { try? await Task.sleep(for: .milliseconds(450)); return Task.isCancelled ? [] : await CommunityService.shared.webSearch(q) }() : []
+        // Independent sources: each one fills in as soon as it answers.
+        async let a: Void = runScento(q)
+        async let b: Void = runWeb(q)
+        _ = await (a, b)
+    }
 
-        let s = await scento
+    private func runScento(_ q: String) async {
+        let s = (try? await ScentoAPI.shared.search(q, kind: "any").detail.matches) ?? []
         guard !Task.isCancelled, current == q else { return }
         scentoLoading = false
         merge(local: [], scento: s, web: [], query: q, reset: false)
-        try? await Task.sleep(for: .milliseconds(450))
-        guard !Task.isCancelled, current == q else { webLoading = false; return }
+    }
 
-        let w = await web
+    private func runWeb(_ q: String) async {
+        guard q.count >= 3 else { return }
+        try? await Task.sleep(for: .milliseconds(350))
+        guard !Task.isCancelled, current == q else { return }
+        let w = await CommunityService.shared.webSearch(q) { [weak self] partial in
+            guard let self, self.current == q else { return }
+            self.merge(local: [], scento: [], web: partial, query: q, reset: false)
+        }
         guard !Task.isCancelled, current == q else { return }
         webLoading = false
         canLoadMore = !w.isEmpty
@@ -172,7 +184,7 @@ final class SearchModel {
 }
 
 struct SearchView: View {
-    @State private var query = ""
+    @State private var query = Demo.query ?? ""
     @State private var model = SearchModel()
     @State private var showNoteFinder = false
     @State private var showSimilarPicker = false

@@ -1,0 +1,439 @@
+import SwiftUI
+
+// MARK: - Scent facts: what Aurae remembers about every perfume you open or own
+
+struct ScentFacts: Codable, Hashable {
+    var name: String
+    var house: String
+    var accords: [Weighted] = []          // lower-cased names, strength 0...100
+    var top: [String] = []
+    var heart: [String] = []
+    var base: [String] = []
+    var year: Int?
+    var audience: String?
+    var seasons: [Weighted] = []          // winter, spring, summer, fall, day, night (0...100)
+    var fragrantica: Double?              // out of 5
+    var parfumo: Double?                  // out of 10
+    var longevity: Double?                // out of 10
+    var sillage: Double?                  // out of 10
+    var alsoLike: [WebPerfume] = []
+
+    var notes: [String] { top + heart + base }
+    var isUseful: Bool { !accords.isEmpty || !notes.isEmpty }
+    func season(_ n: String) -> Double? { seasons.first { $0.name == n }?.strength }
+}
+
+@MainActor
+@Observable
+final class FactsStore {
+    static let shared = FactsStore()
+    private(set) var all: [String: ScentFacts] = [:]
+    private(set) var catchingUp = false
+    private var attempted = Set<String>()
+
+    private let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("aurae-facts.json")
+
+    private init() {
+        if let d = try? Data(contentsOf: url), let v = try? JSONDecoder().decode([String: ScentFacts].self, from: d) { all = v }
+    }
+
+    private func save() {
+        guard !Demo.isOn, let d = try? JSONEncoder().encode(all) else { return }
+        try? d.write(to: url, options: .atomic)
+    }
+
+    /// Facts for any perfume. Built-in perfumes always have accords and notes, even before their page is opened.
+    func facts(_ id: String) -> ScentFacts? {
+        guard let p = Catalog.shared.perfume(id) else { return all[id] }
+        func names(_ ids: [String]) -> [String] { ids.compactMap { Catalog.shared.note($0)?.name } }
+        var f = all[id] ?? ScentFacts(name: p.name, house: Catalog.shared.brandName(p))
+        f.accords = p.accords.map { Weighted(name: $0.name.lowercased(), strength: Double($0.strength)) }
+        f.top = names(p.top); f.heart = names(p.heart); f.base = names(p.base)
+        f.year = p.year
+        f.audience = p.gender
+        return f
+    }
+
+    func set(_ f: ScentFacts, for id: String) {
+        guard all[id] != f else { return }
+        all[id] = f
+        save()
+    }
+
+    /// Merges whatever a perfume page has loaded so far.
+    func record(_ id: String, name: String, house: String, from m: CommunityModel) {
+        var f = all[id] ?? ScentFacts(name: name, house: house)
+        f.name = m.properName ?? name
+        f.house = house
+        if case .ready(let d) = m.fragrantica { Self.merge(d, into: &f) }
+        if case .ready(let d) = m.parfumo { Self.merge(d, into: &f) }
+        set(f, for: id)
+    }
+
+    static func merge(_ d: FragranticaData, into f: inout ScentFacts) {
+        if !d.accords.isEmpty { f.accords = d.accords.map { Weighted(name: $0.name.lowercased(), strength: $0.strength) } }
+        if !(d.top + d.heart + d.base).isEmpty { f.top = d.top; f.heart = d.heart; f.base = d.base }
+        if !d.seasons.isEmpty { f.seasons = d.seasons }
+        if !d.alsoLike.isEmpty { f.alsoLike = d.alsoLike }
+        f.year = d.year ?? f.year
+        f.audience = d.audience ?? f.audience
+        f.fragrantica = d.rating ?? f.fragrantica
+    }
+
+    static func merge(_ d: ParfumoData, into f: inout ScentFacts) {
+        if f.accords.isEmpty {
+            f.accords = d.accords.enumerated().map { Weighted(name: $1.lowercased(), strength: max(30, 100 - Double($0) * 14)) }
+        }
+        if f.notes.isEmpty { f.top = d.top; f.heart = d.heart; f.base = d.base }
+        f.year = f.year ?? d.year
+        f.parfumo = d.overall?.value ?? f.parfumo
+        f.longevity = d.scores.first { $0.label == "Longevity" }?.value ?? f.longevity
+        f.sillage = d.scores.first { $0.label == "Sillage" }?.value ?? f.sillage
+    }
+
+    /// Quietly fills in perfumes that were shelved or rated before Aurae kept facts. Never opens the browser.
+    func catchUp(_ store: UserStore) async {
+        guard !catchingUp, !Demo.isOn else { return }
+        let missing = store.data.filter { !$0.value.shelves.isEmpty || $0.value.rating > 0 }.map(\.key)
+            .filter { Catalog.shared.perfume($0) == nil && !(all[$0]?.isUseful ?? false) && !attempted.contains($0) }
+            .prefix(15)
+        guard !missing.isEmpty else { return }
+        catchingUp = true
+        defer { catchingUp = false }
+        for id in missing {
+            if Task.isCancelled { return }
+            attempted.insert(id)
+            guard let ref = store.remoteRef(id) else { continue }
+            await Background.$quiet.withValue(true) {
+                var f = all[id] ?? ScentFacts(name: ref.name, house: ref.house)
+                let links = await CommunityService.shared.links(name: ref.name, house: ref.house)
+                let key = ref.slug.hasPrefix("web:") ? String(ref.slug.dropFirst(4)) : ""
+                let fUrl = key.contains("fragrantica.com") ? key : links.fragrantica
+                let pUrl = key.contains("parfumo.com") ? key : links.parfumo
+                if let u = fUrl, let d = try? await CommunityService.shared.fragrantica(u) { Self.merge(d, into: &f) }
+                if let u = pUrl, let d = try? await CommunityService.shared.parfumo(u) { Self.merge(d, into: &f) }
+                if f.isUseful { set(f, for: id) }
+            }
+            try? await Task.sleep(for: .milliseconds(600))
+        }
+    }
+}
+
+// MARK: - Taste: learned from your stars and shelves, on this phone only
+
+struct Taste {
+    /// Accord and note preferences, scaled so the strongest is 1 (likes) or -1 (dislikes).
+    var accords: [String: Double] = [:]
+    var notes: [String: Double] = [:]
+    /// How many perfumes it was learned from.
+    var evidence = 0
+
+    static let needed = 3
+    var isReady: Bool { evidence >= Self.needed }
+
+    struct Match {
+        let percent: Int
+        let likes: [String]
+        let doubts: [String]
+        var words: String {
+            switch percent {
+            case 80...: "Very much your taste"
+            case 65..<80: "Likely to suit you"
+            case 45..<65: "Could go either way"
+            default: "Not your usual style"
+            }
+        }
+    }
+
+    /// Stars count most. Without stars, owning or wanting something is a gentle hint.
+    static func weight(_ e: PerfumeUserData) -> Double {
+        switch e.rating {
+        case 5: return 1
+        case 4: return 0.7
+        case 3: return 0.1
+        case 2: return -0.6
+        case 1: return -1
+        default:
+            if e.shelves.contains(.signature) { return 0.8 }
+            if e.shelves.contains(.have) { return 0.4 }
+            if e.shelves.contains(.want) { return 0.25 }
+            return 0
+        }
+    }
+
+    @MainActor
+    static func learn(from store: UserStore, excluding: String? = nil) -> Taste {
+        var t = Taste()
+        for (id, e) in store.data where id != excluding {
+            let w = weight(e)
+            guard w != 0, let f = FactsStore.shared.facts(id), f.isUseful else { continue }
+            t.evidence += 1
+            for a in f.accords.prefix(8) { t.accords[a.name, default: 0] += w * a.strength / 100 }
+            for n in Set(f.notes.map { $0.lowercased() }) { t.notes[n, default: 0] += w }
+        }
+        func scale(_ d: [String: Double]) -> [String: Double] {
+            let m = d.values.map(abs).max() ?? 0
+            return m > 0 ? d.mapValues { $0 / m } : d
+        }
+        t.accords = scale(t.accords)
+        t.notes = scale(t.notes)
+        return t
+    }
+
+    func match(_ f: ScentFacts) -> Match? {
+        guard isReady, f.isUseful else { return nil }
+        // Average preference over the perfume's accords, weighted by how strong each accord is.
+        var sum = 0.0, total = 0.0
+        for a in f.accords.prefix(8) { sum += (accords[a.name] ?? 0) * a.strength; total += a.strength }
+        let accordScore = total > 0 ? sum / total : 0
+        let noteValues = Set(f.notes.map { $0.lowercased() }).compactMap { notes[$0] }
+        let noteScore = noteValues.isEmpty ? 0 : noteValues.reduce(0, +) / Double(noteValues.count)
+        let score = f.accords.isEmpty ? noteScore : (noteValues.isEmpty ? accordScore : accordScore * 0.7 + noteScore * 0.3)
+        // 0 (no preference either way) sits a little under half; the curve keeps extremes believable.
+        let percent = Int((100 / (1 + exp(-(score * 4.2 - 0.7)))).rounded())
+        let ranked = f.accords.prefix(8).map { ($0.name, (accords[$0.name] ?? 0) * $0.strength) }.sorted { $0.1 > $1.1 }
+        let noteLikes = f.notes.filter { (notes[$0.lowercased()] ?? 0) > 0.45 }.map { $0.lowercased() }
+        let likes = ranked.filter { $0.1 > 20 }.map(\.0) + noteLikes
+        return Match(percent: max(3, min(97, percent)),
+                     likes: Array(NSOrderedSet(array: likes)).compactMap { $0 as? String }.prefix(3).map { $0 },
+                     doubts: ranked.reversed().filter { $0.1 < -12 }.prefix(2).map(\.0))
+    }
+
+    var favouriteNotes: [String] { notes.filter { $0.value > 0.25 }.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(10).map(\.key) }
+    var avoided: [String] { accords.filter { $0.value < -0.2 }.sorted { $0.value < $1.value }.prefix(4).map(\.key) }
+    var topAccords: [(String, Double)] { accords.filter { $0.value > 0.05 }.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(7).map { ($0.key, $0.value) } }
+}
+
+/// "Your taste" line on every perfume page.
+struct TasteMatchCard: View {
+    let id: String
+    @Environment(UserStore.self) private var store
+
+    var body: some View {
+        let taste = Taste.learn(from: store, excluding: id)
+        let facts = FactsStore.shared.facts(id)
+        Group {
+            if let facts, let m = taste.match(facts) {
+                HStack(alignment: .center, spacing: 16) {
+                    ZStack {
+                        Circle().stroke(Theme.surfaceHigh, lineWidth: 3)
+                        Circle().trim(from: 0, to: Double(m.percent) / 100)
+                            .stroke(Theme.gold, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                        Text("\(m.percent)%").font(Theme.mono(15)).foregroundStyle(Theme.cream).contentTransition(.numericText())
+                    }
+                    .frame(width: 58, height: 58)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(m.words).font(Theme.display(19)).foregroundStyle(Theme.cream)
+                        if !m.likes.isEmpty {
+                            Text("You tend to like \(m.likes.formatted(.list(type: .and)))").font(Theme.label(13)).foregroundStyle(Theme.muted)
+                        }
+                        if !m.doubts.isEmpty {
+                            Text("Less so \(m.doubts.formatted(.list(type: .and)))").font(Theme.label(13)).foregroundStyle(Theme.muted)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+            } else if !taste.isReady {
+                HStack(spacing: 14) {
+                    Image(systemName: "circle.dotted").font(.system(size: 24, weight: .light)).foregroundStyle(Theme.gold)
+                    Text("Rate or shelve \(Taste.needed - taste.evidence) more perfume\(Taste.needed - taste.evidence == 1 ? "" : "s") and Aurae will tell you how well each one fits your taste.")
+                        .font(Theme.label(13)).foregroundStyle(Theme.muted)
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(.vertical, 14)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 0.5) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 0.5) }
+        .animation(.smooth(duration: 0.6), value: facts)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - Layering: pairs from your own shelf
+
+struct LayerPair: Identifiable {
+    let under: ShelfItem
+    let over: ShelfItem
+    let shared: [String]
+    let adds: [String]
+    let score: Double
+    var id: String { under.id + "+" + over.id }
+}
+
+@MainActor
+enum Layering {
+    /// Contrasts that usually work: a dense base lifted by something brighter.
+    private static let good: [(String, String)] = [
+        ("vanilla", "citrus"), ("vanilla", "woody"), ("vanilla", "smoky"), ("vanilla", "tobacco"), ("vanilla", "coffee"), ("vanilla", "fruity"),
+        ("oud", "rose"), ("oud", "floral"), ("amber", "citrus"), ("amber", "rose"), ("amber", "woody"), ("leather", "iris"), ("leather", "fruity"),
+        ("musky", "floral"), ("musky", "white floral"), ("musky", "citrus"), ("musky", "rose"), ("woody", "citrus"), ("woody", "rose"),
+        ("woody", "aromatic"), ("sweet", "woody"), ("sweet", "warm spicy"), ("patchouli", "rose"), ("marine", "woody"), ("green", "musky")]
+    private static let dense: Set<String> = ["oud", "amber", "leather", "smoky", "tobacco", "vanilla", "balsamic", "patchouli", "sweet", "boozy", "incense", "warm spicy", "coffee", "cacao", "caramel"]
+
+    private static func density(_ f: ScentFacts) -> Double {
+        let t = f.accords.prefix(6)
+        let all = t.reduce(0) { $0 + $1.strength }
+        return all > 0 ? t.filter { dense.contains($0.name) }.reduce(0) { $0 + $1.strength } / all : 0
+    }
+
+    static func pairs(_ items: [ShelfItem], limit: Int = 8) -> [LayerPair] {
+        let known = items.compactMap { i in FactsStore.shared.facts(i.id).flatMap { $0.accords.isEmpty ? nil : (i, $0) } }
+        var out: [LayerPair] = []
+        for a in known.indices {
+            for b in known.indices where b > a {
+                let (ia, fa) = known[a], (ib, fb) = known[b]
+                let aTop = fa.accords.prefix(4).map(\.name), bTop = fb.accords.prefix(4).map(\.name)
+                let shared = Set(fa.notes.map { $0.lowercased() }).intersection(fb.notes.map { $0.lowercased() })
+                let hits = good.filter { (aTop.contains($0.0) && bTop.contains($0.1)) || (aTop.contains($0.1) && bTop.contains($0.0)) }.count
+                let overlap = Set(aTop).intersection(bTop).count
+                let da = density(fa), db = density(fb)
+                var score = Double(min(shared.count, 4)) * 0.6 + Double(min(hits, 3)) * 1.0 + abs(da - db) * 1.5
+                if overlap >= 3 { score -= 2 }                      // nearly the same scent twice
+                if da > 0.6 && db > 0.6 { score -= 2 }              // two heavy scents fight
+                guard score >= 1.4 else { continue }
+                let (u, o, ft, uTop) = da >= db ? (ia, ib, bTop, aTop) : (ib, ia, aTop, bTop)
+                out.append(LayerPair(under: u, over: o, shared: shared.sorted().prefix(3).map { $0 },
+                                     adds: ft.filter { !uTop.contains($0) }.prefix(2).map { $0 }, score: score))
+            }
+        }
+        // Keep it varied: no perfume in more than three suggestions.
+        var used: [String: Int] = [:]
+        return out.sorted { ($0.score, $1.id) > ($1.score, $0.id) }.filter { p in
+            guard used[p.under.id, default: 0] < 3, used[p.over.id, default: 0] < 3 else { return false }
+            used[p.under.id, default: 0] += 1; used[p.over.id, default: 0] += 1
+            return true
+        }.prefix(limit).map { $0 }
+    }
+}
+
+struct LayeringView: View {
+    @Environment(UserStore.self) private var store
+    var body: some View {
+        let owned = store.owned
+        let pairs = Layering.pairs(owned)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Layering").font(Theme.display(36)).foregroundStyle(Theme.cream)
+                    Text("Pairs from your shelf that share notes and add contrast. Spray the first, let it dry, then the second.")
+                        .font(Theme.label(14)).foregroundStyle(Theme.muted)
+                }
+                if pairs.isEmpty {
+                    EmptyState(symbol: "square.2.layers.3d", title: owned.count < 2 ? "Add two perfumes" : "No clear pairs yet",
+                               message: owned.count < 2 ? "Mark perfumes as \"Have\" and Aurae will suggest which to wear together."
+                                                        : "Your shelf is quite similar in style. Something lighter or fresher would open up more combinations.")
+                }
+                ForEach(pairs) { p in
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(alignment: .top, spacing: 12) {
+                            side(p.under, step: "First")
+                            Image(systemName: "plus").font(.system(size: 14, weight: .light)).foregroundStyle(Theme.muted).padding(.top, 62)
+                            side(p.over, step: "Then")
+                        }
+                        Text(reason(p)).font(Theme.label(13)).foregroundStyle(Theme.cream.opacity(0.8))
+                    }
+                    .padding(.bottom, 18)
+                    .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 0.5) }
+                }
+                if !pairs.isEmpty {
+                    Text("Suggestions follow general pairing habits, not a rule. Try one spray of each first.")
+                        .font(Theme.label(12)).foregroundStyle(Theme.muted)
+                }
+                TabBarSpacer()
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+        }
+        .background(AmbientBackground())
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func reason(_ p: LayerPair) -> String {
+        var s: [String] = []
+        if !p.shared.isEmpty { s.append("Both have \(p.shared.formatted(.list(type: .and))).") }
+        if !p.adds.isEmpty { s.append("\(p.over.name) adds a \(p.adds.formatted(.list(type: .and))) side.") }
+        return s.joined(separator: " ")
+    }
+
+    private func side(_ i: ShelfItem, step: String) -> some View {
+        NavigationLink(value: i.route) {
+            VStack(spacing: 6) {
+                Text(step.uppercased()).font(Theme.eyebrow).tracking(1.6).foregroundStyle(Theme.muted)
+                ItemBottle(item: i).frame(height: 104)
+                Text(i.name).font(Theme.label(15, .medium)).foregroundStyle(Theme.cream).lineLimit(2).multilineTextAlignment(.center)
+                Text(i.house).font(Theme.label(12)).foregroundStyle(Theme.muted).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(PressableStyle())
+    }
+}
+
+// MARK: - Shelf item helpers
+
+extension ShelfItem {
+    init?(id: String, store: UserStore) {
+        if let p = Catalog.shared.perfume(id) { self = .local(p) }
+        else if let r = store.remoteRef(id) { self = .remote(r) }
+        else { return nil }
+    }
+    var house: String {
+        switch self {
+        case .local(let p): Catalog.shared.brandName(p)
+        case .remote(let r): r.house
+        }
+    }
+    var route: Route {
+        switch self {
+        case .local(let p): .perfume(p.id)
+        case .remote(let r): .live(r)
+        }
+    }
+}
+
+extension UserStore {
+    var owned: [ShelfItem] {
+        var seen = Set<String>()
+        return (items(on: .signature) + items(on: .have)).filter { seen.insert($0.id).inserted }
+    }
+}
+
+struct ItemBottle: View {
+    let item: ShelfItem
+    var animated = false
+    var body: some View {
+        switch item {
+        case .local(let p): BottleView(perfume: p, animated: animated)
+        case .remote(let r): LiveBottle(name: r.name, house: r.house, family: r.family, animated: animated)
+        }
+    }
+}
+
+/// Horizontal strip that takes built-in and web perfumes alike.
+struct ItemShelf: View {
+    let items: [ShelfItem]
+    var captions: [String: String] = [:]
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 14) {
+                ForEach(items) { i in
+                    VStack(alignment: .leading, spacing: 6) {
+                        switch i {
+                        case .local(let p): PerfumeCard(perfume: p)
+                        case .remote(let r): LiveCard(ref: r)
+                        }
+                        if let c = captions[i.id] {
+                            Text(c).font(Theme.label(12)).foregroundStyle(Theme.gold).padding(.leading, 4)
+                        }
+                    }
+                }
+            }
+            .scrollTargetLayout()
+            .padding(.horizontal, 20)
+        }
+        .scrollTargetBehavior(.viewAligned)
+    }
+}

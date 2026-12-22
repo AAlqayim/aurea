@@ -1,151 +1,186 @@
 import SwiftUI
 
-// MARK: - Today's pick: suggests one of your own perfumes for the weather and time of day.
+// MARK: - Today's pick: one of your own perfumes for the weather and time of day.
 
+@MainActor
 enum Mood {
-    static let fresh: Set<String> = ["Citrus", "Fresh", "Marine", "Aquatic", "Green", "Fresh Spicy", "Aromatic", "Lavender", "Ozonic", "Mineral", "Musky", "Aldehydic", "Fruity", "White Floral"]
-    static let warm: Set<String> = ["Amber", "Vanilla", "Oud", "Warm Spicy", "Tobacco", "Leather", "Sweet", "Boozy", "Balsamic", "Smoky", "Coffee", "Cacao", "Praline", "Caramel", "Incense", "Almond", "Patchouli", "Woody"]
+    static let fresh: Set<String> = ["citrus", "fresh", "marine", "aquatic", "green", "fresh spicy", "aromatic", "lavender", "ozonic", "mineral", "musky", "aldehydic", "fruity", "white floral"]
+    static let warm: Set<String> = ["amber", "vanilla", "oud", "warm spicy", "tobacco", "leather", "sweet", "boozy", "balsamic", "smoky", "coffee", "cacao", "praline", "caramel", "incense", "almond", "patchouli", "woody"]
 
-    /// Positive = fresh, negative = warm.
+    /// 1 = entirely fresh, -1 = entirely warm.
     static func freshness(_ item: ShelfItem) -> Double {
-        switch item {
-        case .local(let p):
-            var s = 0.0
-            for a in p.accords.prefix(4) {
-                if fresh.contains(a.name) { s += Double(a.strength) }
-                if warm.contains(a.name) { s -= Double(a.strength) }
-            }
-            return s / 100
-        case .remote(let r):
-            let f = r.family.lowercased()
-            if ["citrus", "sea", "aqua", "green", "fresh", "fruit", "herb"].contains(where: f.contains) { return 1 }
-            if ["amber", "resin", "spice", "sweet", "gourmand", "leather", "smoke", "wood"].contains(where: f.contains) { return -1 }
-            return 0
+        guard let f = FactsStore.shared.facts(item.id), !f.accords.isEmpty else { return 0 }
+        var s = 0.0, total = 0.0
+        for a in f.accords.prefix(5) {
+            total += a.strength
+            if fresh.contains(a.name) { s += a.strength }
+            if warm.contains(a.name) { s -= a.strength }
         }
+        return total > 0 ? s / total : 0
     }
 
-    /// Bahrain-style climate by default: hot from April to October.
-    static var wantsFresh: Double {
-        let cal = Calendar.current
-        let month = cal.component(.month, from: .now)
-        let hour = cal.component(.hour, from: .now)
-        let hot = (4...10).contains(month)
-        let day = (7..<18).contains(hour)
-        return (hot ? 1 : -0.5) + (day ? 0.6 : -0.8)
+    static var hour: Int { Calendar.current.component(.hour, from: .now) }
+    static var isNight: Bool { !(6..<18).contains(hour) }
+    static var part: String { (5..<12).contains(hour) ? "morning" : (12..<18).contains(hour) ? "afternoon" : "evening" }
+
+    /// Measured temperature, or a seasonal guess when there's no connection.
+    static var temperature: Double {
+        if let t = WeatherModel.shared.reading?.temperature { return t }
+        let month = Calendar.current.component(.month, from: .now)
+        return (4...10).contains(month) ? 33 : 19
+    }
+
+    static var season: String {
+        switch temperature { case 28...: "summer"; case 20..<28: "spring"; case 12..<20: "fall"; default: "winter" }
     }
 
     static var context: String {
-        let hour = Calendar.current.component(.hour, from: .now)
-        let month = Calendar.current.component(.month, from: .now)
-        let hot = (4...10).contains(month)
-        let part = (5..<12).contains(hour) ? "morning" : (12..<18).contains(hour) ? "afternoon" : "evening"
-        return "\(hot ? "Warm" : "Cool") \(part)"
+        if let r = WeatherModel.shared.reading { return "\(Int(r.temperature.rounded()))\u{00B0} in \(r.place), \(part)" }
+        return part.capitalized
+    }
+
+    /// Why a perfume suits right now, and how strongly.
+    static func fit(_ item: ShelfItem) -> (score: Double, reason: String?) {
+        let warmth = max(-1, min(1, (temperature - 22) / 9)) - (isNight ? 0.35 : 0)
+        let fr = freshness(item)
+        var score = fr * warmth
+        var reason: String? = abs(fr) > 0.25 && fr * warmth > 0.12 ? (fr > 0 ? "Light enough for the heat" : "Warm enough for the cooler air") : nil
+        if let f = FactsStore.shared.facts(item.id) {
+            let s = f.season(season), t = f.season(isNight ? "night" : "day")
+            if let s { score += (s - 50) / 60 }
+            if let t { score += (t - 50) / 90 }
+            if let s, s >= 60 {
+                let label = season == "fall" ? "autumn" : season
+                reason = "\(Int(s))% of wearers pick it for \(label)\((t ?? 0) >= 60 ? (isNight ? " and nights" : " and daytime") : "")"
+            }
+        }
+        return (score, reason)
     }
 }
 
 struct TodaysPick: View {
     @Environment(UserStore.self) private var store
     @State private var shuffle = 0
+    @State private var editPlace = false
 
-    private var pick: ShelfItem? {
-        let owned = Array(Set(store.items(on: .have) + store.items(on: .signature)))
-        guard !owned.isEmpty else { return nil }
-        let want = Mood.wantsFresh
-        let recent = Set(store.wearLog.filter { $0.value.contains { Date().timeIntervalSince($0) < 2 * 86400 } }.map(\.key))
-        let ranked = owned.sorted { a, b in
-            score(a, want, recent) > score(b, want, recent)
+    private var ranked: [(ShelfItem, String?)] {
+        store.owned.map { i -> (ShelfItem, Double, String?) in
+            let f = Mood.fit(i)
+            var s = f.score + Double(store.entry(i.id).rating) * 0.12
+            if let last = store.wearLog[i.id]?.max(), !Calendar.current.isDateInToday(last), Date().timeIntervalSince(last) < 2 * 86400 { s -= 2 }
+            if store.woreToday(i.id) { s += 10 }
+            return (i, s, f.reason)
         }
-        return ranked[shuffle % ranked.count]
-    }
-
-    private func score(_ i: ShelfItem, _ want: Double, _ recent: Set<String>) -> Double {
-        var s = Mood.freshness(i) * want
-        if recent.contains(i.id) { s -= 3 }
-        s += Double(store.entry(i.id).rating) * 0.2
-        return s
+        .sorted { ($0.1, $1.0.id) > ($1.1, $0.0.id) }
+        .map { ($0.0, $0.2) }
     }
 
     var body: some View {
-        if let item = pick {
-            VStack(alignment: .leading, spacing: 12) {
-                SectionHeader(title: "Today's pick", subtitle: "\(Mood.context) · from your shelf")
-                HStack(spacing: 16) {
-                    bottle(item).frame(width: 92, height: 140)
+        let list = ranked
+        if !list.isEmpty {
+            let (item, reason) = list[shuffle % list.count]
+            let worn = store.woreToday(item.id)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .lastTextBaseline) {
+                    Text(worn ? "Wearing today" : "Today's pick").font(Theme.display(24)).foregroundStyle(Theme.cream)
+                    Spacer()
+                    Button { editPlace = true } label: {
+                        Text(Mood.context).font(Theme.label(13)).foregroundStyle(Theme.muted).contentTransition(.numericText())
+                    }
+                    .accessibilityHint("Changes the weather city")
+                }
+                HStack(spacing: 18) {
+                    NavigationLink(value: item.route) { ItemBottle(item: item).frame(width: 96, height: 150) }
+                        .buttonStyle(PressableStyle())
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(house(item).uppercased()).font(Theme.label(11, .semibold)).tracking(1.4).foregroundStyle(Theme.gold).lineLimit(1)
-                        Text(item.name).font(Theme.display(22)).foregroundStyle(Theme.cream).lineLimit(2)
+                        Text(item.house).font(Theme.label(13)).foregroundStyle(Theme.gold).lineLimit(1)
+                        Text(item.name).font(Theme.display(24)).foregroundStyle(Theme.cream).lineLimit(2)
+                        if let reason { Text(reason).font(Theme.label(13)).foregroundStyle(Theme.muted) }
                         HStack(spacing: 8) {
-                            NavigationLink(value: route(item)) {
-                                Text("Open").font(Theme.label(13, .semibold))
-                                    .padding(.horizontal, 14).padding(.vertical, 8)
-                                    .foregroundStyle(Theme.ink).background(Theme.accent, in: Capsule())
-                            }
                             Button {
-                                withAnimation(Theme.bouncy) { shuffle += 1 }
+                                withAnimation(Theme.bouncy) { store.toggleWoreToday(item.id) }
                             } label: {
-                                Image(systemName: "shuffle").font(.system(size: 13, weight: .bold))
-                                    .frame(width: 34, height: 34)
-                                    .foregroundStyle(Theme.cream).background(Theme.surfaceHigh, in: Circle())
+                                Label(worn ? "Wearing it" : "Wear it", systemImage: worn ? "checkmark" : "drop")
+                                    .font(Theme.label(13, .medium)).padding(.horizontal, 14).frame(height: 36)
+                                    .foregroundStyle(worn ? Theme.ink : Theme.cream)
+                                    .background(Capsule().fill(worn ? Theme.gold : .clear))
+                                    .overlay(Capsule().strokeBorder(worn ? .clear : Theme.cream.opacity(0.2), lineWidth: 0.75))
                             }
-                            .sensoryFeedback(.selection, trigger: shuffle)
+                            if list.count > 1 {
+                                Button { withAnimation(.smooth(duration: 0.35)) { shuffle += 1 } } label: {
+                                    Image(systemName: "arrow.right").font(.system(size: 13)).frame(width: 36, height: 36)
+                                        .foregroundStyle(Theme.cream)
+                                        .overlay(Circle().strokeBorder(Theme.cream.opacity(0.2), lineWidth: 0.75))
+                                }
+                                .accessibilityLabel("Next suggestion")
+                            }
                         }
+                        .padding(.top, 4)
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(14)
-                .card()
-                .padding(.horizontal, 20)
                 .id(item.id)
-                .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
+                .transition(.opacity)
             }
-        }
-    }
-
-    private func house(_ i: ShelfItem) -> String {
-        switch i {
-        case .local(let p): Catalog.shared.brandName(p)
-        case .remote(let r): r.house
-        }
-    }
-
-    private func route(_ i: ShelfItem) -> Route {
-        switch i {
-        case .local(let p): .perfume(p.id)
-        case .remote(let r): .live(r)
-        }
-    }
-
-    @ViewBuilder
-    private func bottle(_ i: ShelfItem) -> some View {
-        switch i {
-        case .local(let p): BottleView(perfume: p)
-        case .remote(let r): LiveBottle(name: r.name, house: r.house, family: r.family)
+            .padding(.horizontal, 20)
+            .sensoryFeedback(.selection, trigger: shuffle)
+            .sensoryFeedback(.success, trigger: worn)
+            .task { await WeatherModel.shared.refresh() }
+            .sheet(isPresented: $editPlace) {
+                PlaceSheet().presentationDetents([.height(300)]).presentationCornerRadius(28)
+            }
         }
     }
 }
 
-// MARK: - For you: built from the perfumes you rated 4 or 5 stars.
+// MARK: - For you: ranked by your own taste, plus what fans of your favourites wear.
 
 struct ForYou: View {
     @Environment(UserStore.self) private var store
 
     var body: some View {
-        let catalog = Catalog.shared
-        let loved = catalog.perfumes.filter { store.entry($0.id).rating >= 4 }
-        if !loved.isEmpty {
-            let excluded = Set(store.data.filter { $0.value.rating > 0 || !$0.value.shelves.isEmpty }.map(\.key))
-            var counts: [String: Int] = [:]
-            let _ = loved.forEach { l in catalog.similar(to: l).prefix(6).forEach { counts[$0.id, default: 0] += 1 } }
-            let picks = counts.filter { !excluded.contains($0.key) }
-                .sorted { $0.value > $1.value }
-                .compactMap { catalog.perfume($0.key) }
+        let taste = Taste.learn(from: store)
+        let picks = taste.isReady ? ranked(taste) : []
+        VStack(alignment: .leading, spacing: 30) {
             if !picks.isEmpty {
                 VStack(alignment: .leading, spacing: 14) {
-                    SectionHeader(title: "For you", subtitle: "Because you loved \(loved.prefix(2).map(\.name).joined(separator: " and "))")
-                    HorizontalShelf(perfumes: Array(picks.prefix(10)))
+                    SectionHeader(title: "For you", subtitle: "Learned from \(taste.evidence) perfumes you rated or shelved")
+                    ItemShelf(items: picks.map(\.0), captions: Dictionary(uniqueKeysWithValues: picks.map { ($0.0.id, "\($0.1)% match") }))
+                }
+            }
+            if let (source, list) = fans {
+                VStack(alignment: .leading, spacing: 14) {
+                    SectionHeader(title: "Fans of \(source) also like", subtitle: "From Fragrantica wearers")
+                    ItemShelf(items: list)
                 }
             }
         }
+    }
+
+    private func untouched(_ id: String) -> Bool {
+        let e = store.entry(id)
+        return e.rating == 0 && e.shelves.isEmpty
+    }
+
+    private func ranked(_ taste: Taste) -> [(ShelfItem, Int)] {
+        let ids = Set(Catalog.shared.perfumes.map(\.id)).union(FactsStore.shared.all.keys)
+        return ids.filter(untouched).compactMap { id -> (ShelfItem, Int)? in
+            guard let i = ShelfItem(id: id, store: store), let f = FactsStore.shared.facts(id), let m = taste.match(f), m.percent >= 50 else { return nil }
+            return (i, m.percent)
+        }
+        .sorted { ($0.1, $1.0.name) > ($1.1, $0.0.name) }
+        .prefix(12).map { $0 }
+    }
+
+    /// Changes daily between the perfumes you love that have a list.
+    private var fans: (String, [ShelfItem])? {
+        let loved = store.data.filter { $0.value.rating >= 4 || $0.value.shelves.contains(.signature) }.map(\.key).sorted()
+            .compactMap { FactsStore.shared.facts($0) }.filter { $0.alsoLike.count >= 3 }
+        guard !loved.isEmpty else { return nil }
+        let day = Calendar.current.ordinality(of: .day, in: .era, for: .now) ?? 0
+        let f = loved[day % loved.count]
+        let list = f.alsoLike.map(\.asRemote).filter { untouched($0.id) }.prefix(12).map { ShelfItem.remote($0) }
+        return list.isEmpty ? nil : (f.name, list)
     }
 }
 

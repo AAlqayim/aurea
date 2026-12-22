@@ -8,6 +8,7 @@ struct AuraeApp: App {
     init() {
         // The app draws its own floating tab bar.
         UITabBar.appearance().isHidden = true
+        if Demo.isOn { Demo.seed(store) }
     }
 
     @State private var phase: LaunchPhase = .intro
@@ -35,6 +36,7 @@ struct AuraeApp: App {
             .preferredColorScheme(.dark)
             .tint(Theme.gold)
             .task {
+                if Demo.isOn { LaunchState.shared.revealed = true; phase = .done; return }
                 try? await Task.sleep(for: .seconds(3.1))
                 withAnimation(.timingCurve(0.55, 0, 0.2, 1, duration: 1.5)) { phase = .outro }
                 try? await Task.sleep(for: .seconds(0.35))

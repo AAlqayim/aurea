@@ -24,6 +24,7 @@ struct PerfumeDetailView: View {
                 titleBlock(p).padding(.horizontal, 20).appearIn(0.05)
                 ShelfButtons(perfumeId: p.id).padding(.horizontal, 20).appearIn(0.1)
                 ratingCard(p).padding(.horizontal, 20).appearIn(0.14)
+                TasteMatchCard(id: p.id).padding(.horizontal, 20).appearIn(0.16)
 
                 section("Main accords") { AccordBars(accords: p.accords) }
                 section("About") {
@@ -46,7 +47,10 @@ struct PerfumeDetailView: View {
 
                 CommunityPanel(name: p.name, house: catalog.brandName(p), model: community)
                 FindSimilarButton(name: p.name, house: catalog.brandName(p))
-                    .task { await community.load(name: p.name, house: catalog.brandName(p)) }
+                    .task {
+                        community.onUpdate = { [community] in FactsStore.shared.record(p.id, name: p.name, house: catalog.brandName(p), from: community) }
+                        await community.load(name: p.name, house: catalog.brandName(p))
+                    }
 
                 VStack(alignment: .leading, spacing: 14) {
                     SectionHeader(title: "Reminds me of", subtitle: "Similar accords and notes")
