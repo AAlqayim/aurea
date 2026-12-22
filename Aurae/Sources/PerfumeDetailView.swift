@@ -96,9 +96,9 @@ struct PerfumeDetailView: View {
                         .blur(radius: y < -120 ? min(8, (-y - 120) / 30) : 0)
                 }
         }
-        .frame(height: 380)
+        .frame(height: 350)
         .frame(maxWidth: .infinity)
-        .padding(.top, 40)
+        .padding(.top, 82)
     }
 
     private func topBar(_ p: Perfume) -> some View {

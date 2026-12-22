@@ -32,13 +32,12 @@ jobs:
             xcrun simctl spawn "$UDID" launchctl list | grep -q aurae && echo "$n running" || echo "$n CRASHED"
           }
           sudo systemsetup -settimezone Asia/Bahrain >/dev/null 2>&1 || true
-          shot 01-web-before 3 -demo -screen web
-          shot 02-shelf-before 5 -demo -screen shelf
-          shot 03-web 35 -demo -screen web
-          shot 04-perfume 30 -demo -screen perfume
-          shot 05-shelf-after 5 -demo -screen shelf
-          shot 06-compare 6 -demo -screen compare
-          shot 07-top 15 -demo -screen top
+          shot 01-perfume 35 -demo -screen perfume
+          shot 02-shelf 5 -demo -screen shelf
+          shot 03-shelf-again 5 -demo -screen shelf
+          shot 04-drawn-page 20 -demo -screen web -aurae.bottles.photos NO
+          shot 05-drawn-shelf 5 -demo -screen shelf -aurae.bottles.photos NO
+          shot 06-normal-launch 8
       - name: Put screenshots on a temporary branch
         if: always()
         run: |
