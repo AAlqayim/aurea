@@ -7,7 +7,7 @@ permissions:
   contents: write
 jobs:
   screens:
-    runs-on: macos-15
+    runs-on: ${{ matrix.part == 'walk' && 'macos-15' || 'macos-26' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -24,7 +24,7 @@ jobs:
           test -d build/Build/Products/Debug-iphonesimulator/Aurae.app
       - name: Take screenshots
         run: |
-          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone 16 Pro')][-1])")
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith(('iPhone 16 Pro','iPhone 17 Pro'))][-1])")
           xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Aurae.app
           mkdir -p shots
