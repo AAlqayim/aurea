@@ -14,11 +14,13 @@ final class Walk: XCTestCase {
         mark("open"); app.descendants(matching: .any).matching(identifier: "hero-card").element(boundBy: 1).tap(); sleep(12)
         mark("scroll"); app.swipeUp(); sleep(2); app.swipeDown(); sleep(2)
         mark("close"); app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.092)).tap(); sleep(3)
-        mark("home"); XCTAssertTrue(app.descendants(matching: .any)["tab-collection"].exists)
-        app.swipeUp(); sleep(2)
-        for t in ["search", "notes", "collection", "more"] {
-            mark(t); app.descendants(matching: .any)["tab-\(t)"].tap(); sleep(3)
+        // By position, not by lookup: a lookup would also walk through the web pages loading behind the app.
+        func tab(_ i: Int) { app.coordinate(withNormalizedOffset: CGVector(dx: 0.14 + 0.18 * Double(i), dy: 0.925)).tap() }
+        for (i, t) in ["home", "search", "notes", "shelf", "more"].enumerated() where i > 0 {
+            mark(t); tab(i); sleep(4)
         }
+        mark("home"); tab(0); sleep(3)
+        mark("homescroll"); app.swipeUp(); sleep(4)
         mark("end")
     }
 }

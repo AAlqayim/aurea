@@ -1,8 +1,24 @@
 import UIKit
+import Vision
+import CoreImage
 
 /// Lifts a product photo off its white studio background. Returns nil when the result wouldn't be clean, and the photo stays on a tile.
 enum Cutout {
-    static func make(_ photo: UIImage) -> UIImage? {
+    static func make(_ photo: UIImage) -> UIImage? { flood(photo) ?? lifted(photo) }
+
+    /// Clear and silver bottles blend into white, so iOS's own subject lifting gets a try. (Not available in the simulator.)
+    private static func lifted(_ photo: UIImage) -> UIImage? {
+        guard let cg = photo.cgImage else { return nil }
+        let request = VNGenerateForegroundInstanceMaskRequest()
+        let handler = VNImageRequestHandler(cgImage: cg)
+        guard (try? handler.perform([request])) != nil, let found = request.results?.first, !found.allInstances.isEmpty,
+              let buffer = try? found.generateMaskedImage(ofInstances: found.allInstances, from: handler, croppedToInstancesExtent: true) else { return nil }
+        let image = CIImage(cvPixelBuffer: buffer)
+        guard image.extent.height > CGFloat(cg.height) * 0.35, let out = CIContext().createCGImage(image, from: image.extent) else { return nil }
+        return UIImage(cgImage: out)
+    }
+
+    private static func flood(_ photo: UIImage) -> UIImage? {
         guard let cg = photo.cgImage else { return nil }
         let k = min(1, 640 / CGFloat(max(cg.width, cg.height)))
         let w = Int(CGFloat(cg.width) * k), h = Int(CGFloat(cg.height) * k)

@@ -47,7 +47,11 @@ jobs:
           exit 0
           fi
           shot 01-home 6 -demo
+          prof() { P=$(pgrep -f "Aurae.app/Aurae" | head -1); ps -o %cpu=,rss= -p $P; sample $P 4 -file /tmp/$1.txt >/dev/null 2>&1; sed -n '/Call graph/,/Total number/p' /tmp/$1.txt | head -60; sed -n '/Sort by top of stack/,$p' /tmp/$1.txt | head -25; }
+          sleep 25; (echo "== home"; prof home) > shots/prof.txt 2>&1
+          xcrun simctl io "$UDID" screenshot shots/01b-home-later.png
           shot 02-layton 30 -demo -screen perfume
+          (echo "== layton"; prof layton) >> shots/prof.txt 2>&1
           shot 03-web 25 -demo -screen web
           shot 04-baccarat 30 -demo -screen p:baccarat-rouge
           shot 05-gio 30 -demo -screen p:acqua-di-gi
