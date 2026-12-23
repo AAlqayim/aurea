@@ -253,38 +253,35 @@ struct ShareCardView: View {
     let rating: Int
 
     var body: some View {
-        VStack(spacing: 18) {
+        ZStack(alignment: .bottomLeading) {
+            AuraFill(colors: accords.isEmpty ? liquid : accords.prefix(3).map { Theme.color(forAccord: $0.capitalized) })
             FlaconView(liquid: liquid, title: name, subtitle: house, animated: false, allowPhoto: false)
-                .frame(height: 300)
-            VStack(spacing: 6) {
-                Text(house.uppercased()).font(.system(size: 13, weight: .semibold)).tracking(2.5).foregroundStyle(Theme.gold)
-                Text(name).font(.system(size: 36, weight: .semibold, design: .serif)).foregroundStyle(Theme.cream)
-                    .multilineTextAlignment(.center)
+                .frame(height: 340)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.top, 40)
+            LinearGradient(colors: [.clear, Theme.ink.opacity(0.8)], startPoint: .center, endPoint: .bottom)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(name).font(Theme.display(42)).foregroundStyle(Theme.cream).lineLimit(2).minimumScaleFactor(0.6)
+                Text(house).font(.system(size: 18)).foregroundStyle(Theme.cream.opacity(0.85))
                 if !accords.isEmpty {
-                    Text(accords.prefix(3).joined(separator: " · ").lowercased())
-                        .font(.system(size: 14, weight: .medium, design: .rounded)).foregroundStyle(Theme.muted)
+                    Text(accords.prefix(3).joined(separator: ", ").capitalized).font(.system(size: 15)).foregroundStyle(Theme.cream.opacity(0.68))
                 }
-                if rating > 0 {
-                    HStack(spacing: 4) {
+                HStack(spacing: 6) {
+                    if rating > 0 {
                         ForEach(1...5, id: \.self) { i in
-                            Image(systemName: i <= rating ? "star.fill" : "star")
-                                .foregroundStyle(i <= rating ? Theme.gold : Theme.muted)
+                            Image(systemName: i <= rating ? "star.fill" : "star").foregroundStyle(i <= rating ? Theme.cream : Theme.muted)
                         }
                     }
-                    .font(.system(size: 16))
-                    .padding(.top, 4)
+                    Spacer()
+                    AuraMark().frame(width: 26, height: 26)
+                    Text("Aurae").font(Theme.display(20)).foregroundStyle(Theme.cream)
                 }
+                .font(.system(size: 16))
+                .padding(.top, 14)
             }
-            Text("AURAE").font(.system(size: 11, weight: .bold)).tracking(4).foregroundStyle(Theme.muted)
+            .padding(32)
         }
-        .padding(36)
         .frame(width: 420, height: 640)
-        .background {
-            ZStack {
-                Theme.ink
-                RadialGradient(colors: [(liquid.first ?? Theme.gold).opacity(0.45), .clear], center: .top, startRadius: 0, endRadius: 420)
-            }
-        }
     }
 }
 

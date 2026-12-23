@@ -39,7 +39,7 @@ struct NotesView: View {
                     .padding(.horizontal, 20)
                 }
 
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 26) {
                     ForEach(notes) { note in
                         NavigationLink(value: Route.note(note.id)) { NoteTile(note: note) }
                             .buttonStyle(PressableStyle())
@@ -62,7 +62,7 @@ struct NotesView: View {
             withAnimation(Theme.bouncy) { family = value }
         } label: {
             HStack(spacing: 6) {
-                if let value { Image(systemName: Theme.symbol(forFamily: value)).font(.system(size: 11)) }
+                if let value { AuraOrb(color: Theme.color(forFamily: value)).frame(width: 14) }
                 Text(title)
             }
             .font(Theme.label(13, .semibold))
@@ -84,26 +84,15 @@ struct NoteTile: View {
     let note: Note
     var body: some View {
         let c = Theme.color(forFamily: note.family)
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                ZStack {
-                    Circle().fill(c.gradient)
-                    Image(systemName: Theme.symbol(forFamily: note.family))
-                        .font(.system(size: 15, weight: .bold)).foregroundStyle(.black.opacity(0.6))
-                }
-                .frame(width: 38, height: 38)
-                .shadow(color: c.opacity(0.5), radius: 8)
-                Spacer()
-                Text("\(Catalog.shared.perfumes(note: note.id).count)")
-                    .font(Theme.label(12, .bold)).foregroundStyle(Theme.muted)
+        VStack(spacing: 10) {
+            AuraOrb(color: c).frame(width: 74)
+            VStack(spacing: 2) {
+                Text(note.name).font(Theme.display(16)).foregroundStyle(Theme.cream).lineLimit(1).minimumScaleFactor(0.75)
+                Text(note.family).font(Theme.label(12)).foregroundStyle(Theme.muted)
             }
-            Text(note.name).font(Theme.display(17)).foregroundStyle(Theme.cream).lineLimit(1)
-            Text(note.family).font(Theme.label(12)).foregroundStyle(c)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LinearGradient(colors: [c.opacity(0.14), Theme.surface], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.line))
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
     }
 }
 
@@ -127,10 +116,7 @@ struct NoteDetailView: View {
                                 .opacity(ripple ? 0 : 0.8)
                                 .animation(.easeOut(duration: 2.4).repeatForever(autoreverses: false).delay(Double(i) * 0.8), value: ripple)
                         }
-                        Circle().fill(c.gradient).frame(width: 110, height: 110)
-                            .shadow(color: c.opacity(0.7), radius: 30)
-                        Image(systemName: Theme.symbol(forFamily: note.family))
-                            .font(.system(size: 42, weight: .bold)).foregroundStyle(.black.opacity(0.55))
+                        AuraOrb(color: c).frame(width: 128)
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 240)
@@ -139,7 +125,7 @@ struct NoteDetailView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Pill(text: note.family, symbol: Theme.symbol(forFamily: note.family), color: c)
                         Text(note.name).font(Theme.display(38)).foregroundStyle(Theme.cream)
-                        Text(note.summary).font(.system(size: 16, design: .serif)).foregroundStyle(Theme.cream.opacity(0.85))
+                        Text(note.summary).font(.system(size: 16, design: .default)).foregroundStyle(Theme.cream.opacity(0.85))
                     }
                     .padding(.horizontal, 20)
                     .appearIn()
@@ -157,7 +143,7 @@ struct NoteDetailView: View {
                     TabBarSpacer()
                 }
             }
-            .background(AmbientBackground(colors: [c, Theme.copper]))
+            .background(AmbientBackground(colors: [c, c.opacity(0.6), Theme.surfaceHigh], live: true))
             .navigationBarTitleDisplayMode(.inline)
         }
     }
@@ -194,7 +180,7 @@ struct AccordView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Circle().fill(c.gradient).frame(width: 56, height: 56).shadow(color: c.opacity(0.7), radius: 20)
+                    AuraOrb(color: c).frame(width: 84).padding(.bottom, 8)
                     Text(accord).font(Theme.display(36)).foregroundStyle(Theme.cream)
                     Text("\(list.count) fragrances where \(accord.lowercased()) leads").font(Theme.label(14)).foregroundStyle(Theme.muted)
                 }
@@ -210,7 +196,7 @@ struct AccordView: View {
                 TabBarSpacer()
             }
         }
-        .background(AmbientBackground(colors: [c, Theme.copper]))
+        .background(AmbientBackground(colors: [c, c.opacity(0.6), Theme.surfaceHigh], live: true))
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -278,13 +264,13 @@ struct BrandDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text(b.name.uppercased()).font(Theme.label(13, .semibold)).tracking(2).foregroundStyle(Theme.gold)
+                        Text(b.name).font(Theme.label(13, .semibold)).foregroundStyle(Theme.gold)
                         Text(b.name).font(Theme.display(40)).foregroundStyle(Theme.cream)
                         HStack(spacing: 6) {
                             Pill(text: b.country, symbol: "globe", color: Theme.cream)
                             Pill(text: "Founded \(String(b.founded))", symbol: "calendar", color: Theme.cream)
                         }
-                        Text(b.summary).font(.system(size: 16, design: .serif)).foregroundStyle(Theme.cream.opacity(0.85))
+                        Text(b.summary).font(.system(size: 16, design: .default)).foregroundStyle(Theme.cream.opacity(0.85))
                         NavigationLink(value: Route.liveHouse(b.name)) {
                             Label("See every \(b.name) perfume", systemImage: "globe")
                                 .font(Theme.label(14, .semibold))
@@ -341,7 +327,7 @@ struct PerfumerDetailView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Image(systemName: "person.crop.circle.fill").font(.system(size: 64)).foregroundStyle(Theme.accent)
                         Text(pf.name).font(Theme.display(36)).foregroundStyle(Theme.cream)
-                        Text(pf.summary).font(.system(size: 16, design: .serif)).foregroundStyle(Theme.cream.opacity(0.85))
+                        Text(pf.summary).font(.system(size: 16, design: .default)).foregroundStyle(Theme.cream.opacity(0.85))
                     }
                     .padding(.horizontal, 20)
                     .appearIn()

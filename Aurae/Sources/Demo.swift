@@ -43,15 +43,17 @@ enum Demo {
 
     @MainActor static var route: Route? {
         switch screen {
+        case "note": Catalog.shared.notes.first { $0.name == "Vanilla" }.map { .note($0.id) }
         case "layering": .layering
         case "compare": .compare
         case "top": .top
         case "web": .web(web)
+        case let s? where s.hasPrefix("p:"): Catalog.shared.perfumes.first { $0.id.contains(s.dropFirst(2)) }.map { .perfume($0.id) }
         case "perfume": Catalog.shared.perfumes.first { $0.id.hasSuffix("layton") }.map { .perfume($0.id) }
         default: nil
         }
     }
     static var tab: Tab? {
-        switch screen { case "shelf", "insights": .collection; case "search": .search; case "more": .more; default: nil }
+        switch screen { case "shelf", "insights": .collection; case "search": .search; case "more": .more; case "notes": .notes; default: nil }
     }
 }

@@ -74,7 +74,7 @@ struct FlaconView: View {
 
     var body: some View {
         if allowPhoto, photos, let img = BottlePhotos.shared.image(title, subtitle) {
-            PhotoTile(image: img).accessibilityLabel("\(title) by \(subtitle)")
+            PhotoBottle(photo: img).accessibilityLabel("\(title) by \(subtitle)")
         } else {
             drawing
         }
@@ -127,13 +127,12 @@ struct FlaconView: View {
 
     private var label: some View {
         VStack(spacing: 2) {
-            Text(subtitle.uppercased())
+            Text(subtitle)
                 .font(.system(size: 6.5, weight: .semibold))
-                .tracking(1.8)
                 .lineLimit(1)
                 .opacity(0.8)
             Text(title)
-                .font(.system(size: 12, weight: .semibold, design: .serif))
+                .font(Theme.display(13))
                 .lineLimit(3)
                 .multilineTextAlignment(.center)
                 .minimumScaleFactor(0.55)

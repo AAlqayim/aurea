@@ -29,7 +29,7 @@ struct PerfumeDetailView: View {
                 section("Main accords") { AccordBars(accords: p.accords) }
                 section("About") {
                     Text(p.summary)
-                        .font(.system(size: 16, design: .serif))
+                        .font(.system(size: 16, design: .default))
                         .foregroundStyle(Theme.cream.opacity(0.9))
                         .lineSpacing(4)
                 }
@@ -68,7 +68,7 @@ struct PerfumeDetailView: View {
         }
         .onScrollGeometryChangeCompat { scrollY = $0 }
         .scrollIndicators(.hidden)
-        .background(AmbientBackground(colors: colors))
+        .background(AmbientBackground(colors: colors, live: true))
         .navigationBarBackButtonHidden()
         .toolbar(.hidden, for: .navigationBar)
         .overlay(alignment: .top) { topBar(p) }
@@ -79,11 +79,6 @@ struct PerfumeDetailView: View {
 
     private func hero(_ p: Perfume, colors: [Color]) -> some View {
         ZStack {
-            // Ends inside its own frame, so the glow never shows an edge.
-            RadialGradient(colors: [(community.palette?.color ?? colors[0]).opacity(0.26), .clear], center: .center, startRadius: 0, endRadius: 185)
-            ForEach(0..<8, id: \.self) { i in
-                FloatingParticle(color: colors[i % colors.count], index: i)
-            }
             HeroBottle(name: p.name, house: catalog.brandName(p),
                        liquid: (community.palette ?? PaletteStore.get(p.name, catalog.brandName(p)))?.liquid ?? Theme.gradient(for: p),
                        cap: (community.palette ?? PaletteStore.get(p.name, catalog.brandName(p)))?.cap, photoURL: community.photo)
@@ -137,7 +132,7 @@ struct PerfumeDetailView: View {
         VStack(alignment: .leading, spacing: 10) {
             NavigationLink(value: Route.brand(p.brandId)) {
                 HStack(spacing: 4) {
-                    Text(catalog.brandName(p).uppercased()).tracking(1.6)
+                    Text(catalog.brandName(p))
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
                 }
                 .font(Theme.label(13, .semibold))

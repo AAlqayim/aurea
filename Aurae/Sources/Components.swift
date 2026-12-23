@@ -108,13 +108,7 @@ struct NoteChip: View {
     var body: some View {
         NavigationLink(value: Route.note(note.id)) {
             HStack(spacing: 8) {
-                ZStack {
-                    Circle().fill(Theme.color(forFamily: note.family).gradient)
-                    Image(systemName: Theme.symbol(forFamily: note.family))
-                        .font(.system(size: large ? 16 : 11, weight: .bold))
-                        .foregroundStyle(.black.opacity(0.6))
-                }
-                .frame(width: large ? 38 : 24, height: large ? 38 : 24)
+                AuraOrb(color: Theme.color(forFamily: note.family)).frame(width: large ? 38 : 24, height: large ? 38 : 24)
                 Text(note.name)
                     .font(Theme.label(large ? 15 : 13, .medium))
                     .foregroundStyle(Theme.cream)
@@ -207,33 +201,12 @@ struct PerfumeCard: View {
     let perfume: Perfume
     var width: CGFloat = 158
     var body: some View {
-        NavigationLink(value: Route.perfume(perfume.id)) {
-            VStack(alignment: .leading, spacing: 10) {
-                ZStack {
-                    RadialGradient(colors: [Theme.gradient(for: perfume)[0].opacity(0.35), .clear], center: .center, startRadius: 4, endRadius: width * 0.7)
-                    BottleView(perfume: perfume, animated: false)
-                        .frame(height: width * 0.95)
-                }
-                .frame(width: width, height: width * 1.12)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Catalog.shared.brandName(perfume).uppercased())
-                        .font(Theme.label(10, .semibold)).tracking(1.2)
-                        .foregroundStyle(Theme.gold)
-                    Text(perfume.name)
-                        .font(Theme.display(16))
-                        .foregroundStyle(Theme.cream)
-                        .lineLimit(1)
-                    Text("\(perfume.mainAccord) · \(String(perfume.year))")
-                        .font(Theme.label(12))
-                        .foregroundStyle(Theme.muted)
-                }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 12)
-            }
-            .frame(width: width)
-            .card()
+        let route = Route.perfume(perfume.id)
+        NavigationLink(value: route) {
+            ScentCard(name: perfume.name, house: Catalog.shared.brandName(perfume), detail: "\(perfume.mainAccord), \(String(perfume.year))",
+                      colors: Theme.gradient(for: perfume), width: width) { BottleView(perfume: perfume, animated: false) }
         }
-        .buttonStyle(PressableStyle())
+        .buttonStyle(ZoomStyle(route: route))
     }
 }
 
@@ -305,7 +278,7 @@ struct HorizontalShelf: View {
                             content
                                 .scaleEffect(phase.isIdentity ? 1 : 0.9)
                                 .opacity(phase.isIdentity ? 1 : 0.6)
-                                .rotation3DEffect(.degrees(phase.value * -12), axis: (x: 0, y: 1, z: 0))
+                                
                         }
                 }
             }
@@ -317,15 +290,26 @@ struct HorizontalShelf: View {
 }
 
 /// Glassy circular icon button used in toolbars.
+private struct BareIconsKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// Inside a system toolbar, which already draws its own button shape.
+    var bareIcons: Bool { get { self[BareIconsKey.self] } set { self[BareIconsKey.self] = newValue } }
+}
+
 struct GlassIcon: View {
     let symbol: String
+    @Environment(\.bareIcons) private var bare
     var body: some View {
+        if bare {
+            Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.cream).frame(width: 32, height: 32)
+        } else { circle }
+    }
+    private var circle: some View {
         Image(systemName: symbol)
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(Theme.cream)
             .frame(width: 38, height: 38)
             .background(.ultraThinMaterial, in: Circle())
-            .overlay(Circle().strokeBorder(Theme.line))
     }
 }
 
@@ -423,10 +407,10 @@ struct ShelfButtons: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
                         .background {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
                                 .fill(on ? Theme.gold : Color.clear)
                         }
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
                             .strokeBorder(on ? Color.clear : Theme.cream.opacity(0.14), lineWidth: 0.75))
                     }
                     .buttonStyle(PressableStyle(scale: 0.96))
@@ -451,8 +435,8 @@ struct ShelfButtons: View {
                     .font(Theme.label(14))
                     .foregroundStyle(worn ? Theme.ink : Theme.cream)
                     .padding(.horizontal, 14).padding(.vertical, 11)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(worn ? Theme.gold : Color.clear))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(worn ? Color.clear : Theme.cream.opacity(0.14), lineWidth: 0.75))
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(worn ? Theme.gold : Color.clear))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(worn ? Color.clear : Theme.cream.opacity(0.14), lineWidth: 0.75))
                 }
                 .buttonStyle(PressableStyle(scale: 0.97))
                 .sensoryFeedback(.success, trigger: worn)
@@ -460,5 +444,18 @@ struct ShelfButtons: View {
             }
         }
         .animation(Theme.spring, value: owned)
+    }
+}
+
+/// A scent's colour as a small lit sphere.
+struct AuraOrb: View {
+    let color: Color
+    var body: some View {
+        GeometryReader { g in
+            Circle().fill(color)
+                .overlay(Circle().fill(RadialGradient(colors: [.white.opacity(0.55), .clear], center: UnitPoint(x: 0.32, y: 0.26), startRadius: 0, endRadius: g.size.width * 0.5)))
+                .overlay(Circle().fill(RadialGradient(colors: [.clear, .black.opacity(0.42)], center: UnitPoint(x: 0.36, y: 0.30), startRadius: g.size.width * 0.3, endRadius: g.size.width * 0.85)))
+        }
+        .aspectRatio(1, contentMode: .fit)
     }
 }

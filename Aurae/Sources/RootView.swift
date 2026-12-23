@@ -27,6 +27,7 @@ enum Tab: String, CaseIterable, Identifiable {
 struct RootView: View {
     @State private var tab: Tab = .discover
     @State private var paths: [Tab: NavigationPath] = [:]
+    @Namespace private var zoom
     @ObservedObject private var browser = BrowserLoader.shared
 
     var body: some View {
@@ -44,6 +45,7 @@ struct RootView: View {
                             })
                             .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
                     }
+                    .environment(\.zoomSpace, zoom)
                     .modifier(TabEntrance(active: tab == t))
                     .tag(t)
                     .toolbar(.hidden, for: .tabBar)
@@ -87,7 +89,8 @@ struct RootView: View {
 
 struct RouteDestination: View {
     let route: Route
-    var body: some View {
+    var body: some View { page.modifier(ZoomDestination(route)) }
+    @ViewBuilder private var page: some View {
         switch route {
 
         case .perfume(let id): PerfumeDetailView(perfumeId: id)
@@ -131,35 +134,32 @@ struct AuraeTabBar: View {
                     onTap(t)
                     withAnimation(Theme.bouncy) { selection = t }
                 } label: {
-                    VStack(spacing: 5) {
-                        Image(systemName: t.symbol)
-                            .font(.system(size: 17, weight: selection == t ? .medium : .light))
-                            .frame(height: 22)
+                    VStack(spacing: 4) {
+                        TabGlyph(tab: t, on: selection == t)
                         Text(t.title).font(.system(size: 10, weight: .medium))
-                        ZStack {
-                            if selection == t {
-                                Capsule().fill(Theme.gold).frame(width: 14, height: 2)
-                                    .matchedGeometryEffect(id: "tab", in: ns)
-                            }
-                        }
-                        .frame(height: 2)
                     }
                     .foregroundStyle(selection == t ? Theme.cream : Theme.muted)
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 10)
-                    .padding(.bottom, 6)
+                    .padding(.vertical, 9)
+                    .background {
+                        if selection == t {
+                            RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Theme.cream.opacity(0.11))
+                                .matchedGeometryEffect(id: "tab", in: ns)
+                        }
+                    }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("tab-\(t.rawValue)")
+                .accessibilityAddTraits(selection == t ? .isSelected : [])
             }
         }
-        .padding(.horizontal, 8)
+        .padding(5)
         .background {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Theme.ink.opacity(0.82))
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            RoundedRectangle(cornerRadius: 25, style: .continuous)
+                .fill(Theme.ink.opacity(0.62))
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 25, style: .continuous))
         }
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
         .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
         .padding(.horizontal, 16)
         .padding(.bottom, 2)

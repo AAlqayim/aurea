@@ -269,7 +269,7 @@ struct SimilarView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("SIMILAR TO").font(Theme.eyebrow).tracking(2).foregroundStyle(Theme.muted)
+                    Text("Similar to").font(Theme.eyebrow).foregroundStyle(Theme.muted)
                     Text(name).font(Theme.display(34)).foregroundStyle(Theme.cream)
                     Text(house).font(Theme.label(14)).foregroundStyle(Theme.muted)
                 }
@@ -277,14 +277,14 @@ struct SimilarView: View {
 
                 if !local.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("IN AURAE").font(Theme.eyebrow).tracking(1.8).foregroundStyle(Theme.muted).padding(.horizontal, 20)
+                        Text("In Aurae").font(Theme.eyebrow).foregroundStyle(Theme.muted).padding(.horizontal, 20)
                         HorizontalShelf(perfumes: local)
                     }
                 }
 
                 if !alsoLike.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("FRAGRANTICA WEARERS ALSO LIKE").font(Theme.eyebrow).tracking(1.8).foregroundStyle(Theme.muted)
+                        Text("Fragrantica wearers also like").font(Theme.eyebrow).foregroundStyle(Theme.muted)
                             .padding(.horizontal, 20).padding(.bottom, 4)
                         VStack(spacing: 0) {
                             ForEach(alsoLike) { p in
@@ -299,7 +299,7 @@ struct SimilarView: View {
 
                 if !items.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("SAME STRUCTURE").font(Theme.eyebrow).tracking(1.8).foregroundStyle(Theme.muted)
+                        Text("Same structure").font(Theme.eyebrow).foregroundStyle(Theme.muted)
                             .padding(.horizontal, 20)
                         if let basis {
                             Text(basis).font(Theme.label(12)).foregroundStyle(Theme.gold).padding(.horizontal, 20).padding(.bottom, 4)

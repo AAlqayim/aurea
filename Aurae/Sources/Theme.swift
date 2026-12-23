@@ -1,23 +1,23 @@
 import SwiftUI
 
 enum Theme {
-    // A restrained, editorial palette: warm near-black, paper cream and a single champagne accent.
-    static let ink = Color(red: 0.067, green: 0.059, blue: 0.055)
-    static let surface = Color(red: 0.102, green: 0.092, blue: 0.086)
-    static let surfaceHigh = Color(red: 0.155, green: 0.142, blue: 0.133)
+    // Plum-black and paper. Bergamot marks what you can tap; every other colour comes from the perfume itself.
+    static let ink = Color(red: 0.063, green: 0.043, blue: 0.071)
+    static let surface = Color(red: 0.106, green: 0.082, blue: 0.118)
+    static let surfaceHigh = Color(red: 0.165, green: 0.133, blue: 0.180)
     static let line = Color.white.opacity(0.07)
-    static let cream = Color(red: 0.95, green: 0.92, blue: 0.87)
-    static let muted = Color(red: 0.95, green: 0.92, blue: 0.87).opacity(0.52)
-    static let gold = Color(red: 0.80, green: 0.68, blue: 0.50)
-    static let copper = Color(red: 0.62, green: 0.47, blue: 0.38)
+    static let cream = Color(red: 0.965, green: 0.945, blue: 0.930)
+    static let muted = Color(red: 0.965, green: 0.945, blue: 0.930).opacity(0.58)
+    static let gold = Color(red: 0.885, green: 0.865, blue: 0.600)
+    static let copper = Color(red: 0.70, green: 0.36, blue: 0.46)
 
     /// Solid champagne (kept as a gradient type so every call site still works).
     static let accent = LinearGradient(colors: [gold, gold], startPoint: .top, endPoint: .bottom)
 
-    static func display(_ size: CGFloat) -> Font { .system(size: size, weight: .regular, design: .serif) }
+    static func display(_ size: CGFloat) -> Font { .custom(Typeface.display, fixedSize: size) }
     static func label(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: size, weight: weight == .semibold || weight == .bold ? .medium : weight) }
     static func mono(_ size: CGFloat) -> Font { .system(size: size, weight: .regular).monospacedDigit() }
-    static let eyebrow = Font.system(size: 11, weight: .medium)
+    static let eyebrow = Font.system(size: 13, weight: .regular)
 
     static let spring = Animation.smooth(duration: 0.4)
     static let bouncy = Animation.snappy(duration: 0.3, extraBounce: 0.05)
@@ -113,8 +113,7 @@ struct CardBackground: ViewModifier {
     var radius: CGFloat = 14
     func body(content: Content) -> some View {
         content
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: min(radius, 14), style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: min(radius, 14), style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
+            .background(Theme.surface.opacity(0.82), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 }
 
@@ -126,7 +125,7 @@ struct AppearIn: ViewModifier {
     func body(content: Content) -> some View {
         content
             .opacity(shown ? 1 : 0)
-            .offset(y: shown ? 0 : 14)
+            
             .onAppear { if launch.revealed { reveal(after: min(delay, 0.2)) } }
             .onChange(of: launch.revealed) { _, now in if now { reveal(after: 0.1 + delay * 2.2) } }
     }
@@ -140,17 +139,3 @@ extension View {
     func appearIn(_ delay: Double = 0) -> some View { modifier(AppearIn(delay: delay)) }
 }
 
-struct AmbientBackground: View {
-    var colors: [Color] = [Theme.gold, Theme.copper]
-    var body: some View {
-        // Radial gradients instead of large live blurs: same soft glow, a fraction of the GPU cost.
-        // A single, very faint tint from the top: atmosphere without the glow.
-        ZStack {
-            Theme.ink
-            LinearGradient(colors: [(colors.first ?? Theme.gold).opacity(0.10), .clear],
-                           startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.45))
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-    }
-}

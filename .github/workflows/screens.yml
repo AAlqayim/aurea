@@ -1,24 +1,30 @@
 name: Screens
 on:
   workflow_dispatch:
+  push:
+    branches: [upgrade]
 permissions:
   contents: write
 jobs:
   screens:
-    runs-on: macos-15
+    runs-on: ${{ matrix.part == 'walk' && 'macos-15' || 'macos-26' }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [screens]
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen && xcodegen generate
       - name: Build for simulator
         run: |
           xcodebuild -project Aurae.xcodeproj -scheme Aurae -configuration Debug -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build > xcodebuild.log 2>&1 || true
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build-for-testing > xcodebuild.log 2>&1 || true
           grep -E "error:|BUILD" xcodebuild.log | sort -u | head -60
           test -d build/Build/Products/Debug-iphonesimulator/Aurae.app
       - name: Take screenshots
         run: |
-          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone 16 Pro')][-1])")
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith(('iPhone 16 Pro','iPhone 17 Pro'))][-1])")
           xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Aurae.app
           mkdir -p shots
@@ -30,17 +36,28 @@ jobs:
             xcrun simctl spawn "$UDID" launchctl list | grep -q aurae && echo "$n running" || echo "$n CRASHED"
           }
           sudo systemsetup -settimezone Asia/Bahrain >/dev/null 2>&1 || true
-          shot 01-foryou 15 -demo -screen foryou
-          shot 02-layering 6 -demo -screen layering
-          shot 03-perfume 12 -demo -screen perfume
-          shot 04-fantasy 30 -demo -screen search -query fantasy
-          shot 05-boujee 30 -demo -screen search -query "boujee marshmallow"
-          shot 06-compare 45 -demo -screen compare
-          xcrun simctl terminate "$UDID" com.aalqayim.aurae; xcrun simctl launch "$UDID" com.aalqayim.aurae
-          sleep 10; xcrun simctl io "$UDID" screenshot shots/07-first-launch.png
+          if [ "${{ matrix.part }}" = walk ]; then
+          xcrun simctl io "$UDID" recordVideo --codec=h264 --force shots/walk.mp4 & REC=$!
+          sleep 3; echo "WALK $(date +%s) recording" > shots/walk.txt
+          XCT=$(ls build/Build/Products/*.xctestrun | head -1)
+          perl -e 'alarm 600; exec @ARGV' xcodebuild test-without-building -xctestrun "$XCT" -destination "id=$UDID" > walk.log 2>&1 || true
+          kill -INT $REC; wait $REC || true
+          grep -E "WALK|error:|Test Case|TEST|idle" walk.log >> shots/walk.txt || true
+          tail -20 walk.log >> shots/walk.txt
+          exit 0
+          fi
+          sleep 45
+          shot 00-warm 20 -demo
+          shot 01-baccarat 30 -demo -screen p:baccarat-rouge
+          shot 02-web 50 -demo -screen web
+          shot 03-notes 6 -demo -screen notes
+          shot 04-note 6 -demo -screen note
+          shot 05-foryou 25 -demo -screen foryou
+          shot 06-shelf 6 -demo -screen shelf
+          shot 07-top 20 -demo -screen top
       - name: Put screenshots on a temporary branch
         if: always()
         run: |
-          cd shots && for f in *.png; do sips -Z 1100 "$f" >/dev/null; done
-          git init -q -b screens && git add . && git -c user.name=ci -c user.email=ci@example.com commit -qm "screens"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" screens
+          cd shots && for f in *.png; do [ -f "$f" ] && sips -Z 1100 "$f" >/dev/null; done; true
+          git init -q -b ${{ matrix.part }} && git add . && git -c user.name=ci -c user.email=ci@example.com commit -qm "screens"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ${{ matrix.part }}
