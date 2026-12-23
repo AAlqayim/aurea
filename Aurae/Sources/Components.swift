@@ -290,15 +290,26 @@ struct HorizontalShelf: View {
 }
 
 /// Glassy circular icon button used in toolbars.
+private struct BareIconsKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// Inside a system toolbar, which already draws its own button shape.
+    var bareIcons: Bool { get { self[BareIconsKey.self] } set { self[BareIconsKey.self] = newValue } }
+}
+
 struct GlassIcon: View {
     let symbol: String
+    @Environment(\.bareIcons) private var bare
     var body: some View {
+        if bare {
+            Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.cream).frame(width: 32, height: 32)
+        } else { circle }
+    }
+    private var circle: some View {
         Image(systemName: symbol)
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(Theme.cream)
             .frame(width: 38, height: 38)
             .background(.ultraThinMaterial, in: Circle())
-            .overlay(Circle().strokeBorder(Theme.line))
     }
 }
 
@@ -396,10 +407,10 @@ struct ShelfButtons: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
                         .background {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
                                 .fill(on ? Theme.gold : Color.clear)
                         }
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
                             .strokeBorder(on ? Color.clear : Theme.cream.opacity(0.14), lineWidth: 0.75))
                     }
                     .buttonStyle(PressableStyle(scale: 0.96))
@@ -424,8 +435,8 @@ struct ShelfButtons: View {
                     .font(Theme.label(14))
                     .foregroundStyle(worn ? Theme.ink : Theme.cream)
                     .padding(.horizontal, 14).padding(.vertical, 11)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(worn ? Theme.gold : Color.clear))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(worn ? Color.clear : Theme.cream.opacity(0.14), lineWidth: 0.75))
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(worn ? Theme.gold : Color.clear))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(worn ? Color.clear : Theme.cream.opacity(0.14), lineWidth: 0.75))
                 }
                 .buttonStyle(PressableStyle(scale: 0.97))
                 .sensoryFeedback(.success, trigger: worn)

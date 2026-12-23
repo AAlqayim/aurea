@@ -175,9 +175,9 @@ struct LivePerfumeView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                CompareButton(id: userId)
+                CompareButton(id: userId).environment(\.bareIcons, true)
                 ShareCardButton(card: ShareCardView(name: ref.name, house: ref.house, liquid: liveColors,
-                                                    accords: [], rating: store.entry(userId).rating))
+                                                    accords: [], rating: store.entry(userId).rating)).environment(\.bareIcons, true)
             }
         }
         .task { await load() }
@@ -687,7 +687,7 @@ struct LiveFamilyView: View {
                     let f = folio.detail
                     let name = f.family ?? familyId
                     VStack(alignment: .leading, spacing: 10) {
-                        Circle().fill(Theme.color(forScentoFamily: name).gradient).frame(width: 56, height: 56)
+                        AuraOrb(color: Theme.color(forScentoFamily: name)).frame(width: 64)
                             .shadow(color: Theme.color(forScentoFamily: name).opacity(0.7), radius: 20)
                         Text(name).font(Theme.display(36)).foregroundStyle(Theme.cream)
                         if let d = f.definition { Text(d).font(.system(size: 16, design: .default)).foregroundStyle(Theme.cream.opacity(0.88)) }
@@ -851,7 +851,7 @@ struct LiveFamiliesStrip: View {
                                 NavigationLink(value: Route.liveFamily(f.id)) {
                                     let c = Theme.color(forScentoFamily: f.name)
                                     VStack(alignment: .leading, spacing: 8) {
-                                        Circle().fill(c.gradient).frame(width: 30, height: 30).shadow(color: c.opacity(0.6), radius: 8)
+                                        AuraOrb(color: c).frame(width: 40)
                                         Text(f.name).font(Theme.display(17)).foregroundStyle(Theme.cream)
                                         Text(f.definition ?? "").font(Theme.label(11)).foregroundStyle(Theme.muted).lineLimit(3)
                                         Spacer(minLength: 0)
@@ -859,8 +859,7 @@ struct LiveFamiliesStrip: View {
                                     }
                                     .padding(14)
                                     .frame(width: 170, height: 170, alignment: .leading)
-                                    .background(LinearGradient(colors: [c.opacity(0.2), Theme.surface], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.line))
+                                    .background { AuraFill(colors: [c, Theme.surfaceHigh, c.opacity(0.5)], strength: 0.4).clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous)) }
                                 }
                                 .buttonStyle(PressableStyle())
                                 .scrollTransition(.interactive, axis: .horizontal) { content, phase in

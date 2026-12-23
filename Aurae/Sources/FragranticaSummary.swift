@@ -666,9 +666,9 @@ struct WebPerfumeView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                CompareButton(id: perfume.asRemote.id)
+                CompareButton(id: perfume.asRemote.id).environment(\.bareIcons, true)
                 ShareCardButton(card: ShareCardView(name: displayName, house: perfume.house, liquid: liquid,
-                                                    accords: model.accordNames, rating: store.entry(perfume.asRemote.id).rating))
+                                                    accords: model.accordNames, rating: store.entry(perfume.asRemote.id).rating)).environment(\.bareIcons, true)
             }
         }
         .task {

@@ -43,6 +43,7 @@ enum Demo {
 
     @MainActor static var route: Route? {
         switch screen {
+        case "note": Catalog.shared.notes.first { $0.name == "Vanilla" }.map { .note($0.id) }
         case "layering": .layering
         case "compare": .compare
         case "top": .top
@@ -53,6 +54,6 @@ enum Demo {
         }
     }
     static var tab: Tab? {
-        switch screen { case "shelf", "insights": .collection; case "search": .search; case "more": .more; default: nil }
+        switch screen { case "shelf", "insights": .collection; case "search": .search; case "more": .more; case "notes": .notes; default: nil }
     }
 }

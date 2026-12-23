@@ -61,6 +61,13 @@ enum Cutout {
             kept += n; solid += Double(n) / Double(b - a + 1); rows += 1
         }
         guard rows > 0, x1 > x0, Double(kept) > Double(w * h) * 0.05, solid / rows > 0.86, Double(y1 - y0) > Double(h) * 0.35 else { return nil }
+        // Clear glass at the foot of a bottle gets nibbled; bottles stand flat, so close each of the lowest rows.
+        for y in (y1 - (y1 - y0) * 18 / 100)...y1 {
+            var a = w, b = -1
+            for x in 0..<w where !out[y * w + x] { a = min(a, x); b = x }
+            guard b > a else { continue }
+            for x in a...b { out[y * w + x] = false }
+        }
         for i in 0..<(w * h) {
             if out[i] { for c in 0..<4 { px[i * 4 + c] = 0 }; continue }
             let x = i % w, y = i / w

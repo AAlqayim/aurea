@@ -102,8 +102,8 @@ struct PhotoBottle: View {
                 }
                 .frame(width: g.size.width, height: g.size.height, alignment: .bottom)
                 // Dark glass needs light behind it.
-                .background(RadialGradient(colors: [.white.opacity(0.30), .white.opacity(0.08), .clear], center: .center, startRadius: 0, endRadius: g.size.height * 0.52)
-                    .scaleEffect(1.3))
+                .background(RadialGradient(colors: [.white.opacity(0.30), .white.opacity(0.07), .clear], center: .center, startRadius: 0, endRadius: g.size.height * 0.62)
+                    .frame(width: g.size.height * 1.24, height: g.size.height * 1.24))
             } else {
                 Image(uiImage: photo.image).resizable().scaledToFit()
                     .padding(g.size.width * 0.05)
