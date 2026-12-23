@@ -171,7 +171,7 @@ struct LivePerfumeView: View {
             }
         }
         .scrollIndicators(.hidden)
-        .background(AmbientBackground(colors: liveColors))
+        .background(AmbientBackground(colors: liveColors, live: true))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -199,7 +199,7 @@ struct LivePerfumeView: View {
             if !ref.house.isEmpty {
                 NavigationLink(value: Route.liveHouse(ref.house)) {
                     HStack(spacing: 4) {
-                        Text(ref.house.uppercased()).tracking(1.6)
+                        Text(ref.house)
                         Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
                     }
                     .font(Theme.label(13, .semibold))
@@ -235,7 +235,7 @@ struct LivePerfumeView: View {
                 block("Character") {
                     VStack(alignment: .leading, spacing: 12) {
                         Text(character)
-                            .font(.system(size: 16, design: .serif))
+                            .font(.system(size: 16, design: .default))
                             .foregroundStyle(Theme.cream.opacity(0.9))
                             .lineSpacing(4)
                         if let words = p.character_words, !words.isEmpty {
@@ -466,28 +466,19 @@ struct LiveRow: View {
 struct LiveCard: View {
     let ref: RemoteRef
     var width: CGFloat = 158
+    private var accords: [String] { FactsStore.shared.facts(ref.id)?.accords.map(\.name) ?? [] }
+    private var colors: [Color] {
+        if !accords.isEmpty { return accords.prefix(3).map { Theme.color(forAccord: $0.capitalized) } }
+        return PaletteStore.get(ref.name, ref.house)?.liquid ?? [Theme.color(forScentoFamily: ref.family), Theme.copper]
+    }
     var body: some View {
-        NavigationLink(value: Route.live(ref)) {
-            VStack(alignment: .leading, spacing: 10) {
-                ZStack {
-                    RadialGradient(colors: [Theme.color(forScentoFamily: ref.family).opacity(0.35), .clear], center: .center, startRadius: 4, endRadius: width * 0.7)
-                    LiveBottle(name: ref.name, house: ref.house, family: ref.family, animated: false)
-                        .frame(height: width * 0.95)
-                }
-                .frame(width: width, height: width * 1.12)
-                .clipped()
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(ref.house.uppercased()).font(Theme.label(10, .semibold)).tracking(1.2).foregroundStyle(Theme.gold).lineLimit(1)
-                    Text(ref.name).font(Theme.display(16)).foregroundStyle(Theme.cream).lineLimit(1)
-                    Text(ref.family.isEmpty ? (FactsStore.shared.facts(ref.id)?.accords.first?.name.capitalized ?? " ") : ref.family).font(Theme.label(12)).foregroundStyle(Theme.muted).lineLimit(1)
-                }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 12)
+        let route = Route.live(ref)
+        NavigationLink(value: route) {
+            ScentCard(name: ref.name, house: ref.house, detail: ref.family.isEmpty ? (accords.first?.capitalized ?? " ") : ref.family, colors: colors, width: width) {
+                LiveBottle(name: ref.name, house: ref.house, family: ref.family, animated: false)
             }
-            .frame(width: width)
-            .card()
         }
-        .buttonStyle(PressableStyle())
+        .buttonStyle(ZoomStyle(route: route))
     }
 }
 
@@ -537,7 +528,7 @@ struct LiveHouseView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("HOUSE").font(Theme.eyebrow).tracking(2).foregroundStyle(Theme.muted)
+                    Text("House").font(Theme.eyebrow).foregroundStyle(Theme.muted)
                     Text(name).font(Theme.display(38)).foregroundStyle(Theme.cream)
                 }
                 .padding(.horizontal, 20)
@@ -619,7 +610,7 @@ struct LiveHouseView: View {
                 if let f = h.founded?.value { Pill(text: "Founded \(String(f))", symbol: "calendar", color: Theme.cream) }
             }
             if let style = h.style ?? folio.lede {
-                Text(style).font(.system(size: 16, design: .serif)).foregroundStyle(Theme.cream.opacity(0.88)).lineSpacing(3)
+                Text(style).font(.system(size: 16, design: .default)).foregroundStyle(Theme.cream.opacity(0.88)).lineSpacing(3)
             }
             if let spread = h.families_spread, !spread.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
@@ -699,7 +690,7 @@ struct LiveFamilyView: View {
                         Circle().fill(Theme.color(forScentoFamily: name).gradient).frame(width: 56, height: 56)
                             .shadow(color: Theme.color(forScentoFamily: name).opacity(0.7), radius: 20)
                         Text(name).font(Theme.display(36)).foregroundStyle(Theme.cream)
-                        if let d = f.definition { Text(d).font(.system(size: 16, design: .serif)).foregroundStyle(Theme.cream.opacity(0.88)) }
+                        if let d = f.definition { Text(d).font(.system(size: 16, design: .default)).foregroundStyle(Theme.cream.opacity(0.88)) }
                         if let n = f.perfumes { Pill(text: "\(n) perfumes", symbol: "drop.fill", color: Theme.gold) }
                     }
                     .padding(.horizontal, 20)

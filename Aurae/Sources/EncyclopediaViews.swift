@@ -139,7 +139,7 @@ struct NoteDetailView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Pill(text: note.family, symbol: Theme.symbol(forFamily: note.family), color: c)
                         Text(note.name).font(Theme.display(38)).foregroundStyle(Theme.cream)
-                        Text(note.summary).font(.system(size: 16, design: .serif)).foregroundStyle(Theme.cream.opacity(0.85))
+                        Text(note.summary).font(.system(size: 16, design: .default)).foregroundStyle(Theme.cream.opacity(0.85))
                     }
                     .padding(.horizontal, 20)
                     .appearIn()
@@ -278,13 +278,13 @@ struct BrandDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text(b.name.uppercased()).font(Theme.label(13, .semibold)).tracking(2).foregroundStyle(Theme.gold)
+                        Text(b.name).font(Theme.label(13, .semibold)).foregroundStyle(Theme.gold)
                         Text(b.name).font(Theme.display(40)).foregroundStyle(Theme.cream)
                         HStack(spacing: 6) {
                             Pill(text: b.country, symbol: "globe", color: Theme.cream)
                             Pill(text: "Founded \(String(b.founded))", symbol: "calendar", color: Theme.cream)
                         }
-                        Text(b.summary).font(.system(size: 16, design: .serif)).foregroundStyle(Theme.cream.opacity(0.85))
+                        Text(b.summary).font(.system(size: 16, design: .default)).foregroundStyle(Theme.cream.opacity(0.85))
                         NavigationLink(value: Route.liveHouse(b.name)) {
                             Label("See every \(b.name) perfume", systemImage: "globe")
                                 .font(Theme.label(14, .semibold))
@@ -341,7 +341,7 @@ struct PerfumerDetailView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Image(systemName: "person.crop.circle.fill").font(.system(size: 64)).foregroundStyle(Theme.accent)
                         Text(pf.name).font(Theme.display(36)).foregroundStyle(Theme.cream)
-                        Text(pf.summary).font(.system(size: 16, design: .serif)).foregroundStyle(Theme.cream.opacity(0.85))
+                        Text(pf.summary).font(.system(size: 16, design: .default)).foregroundStyle(Theme.cream.opacity(0.85))
                     }
                     .padding(.horizontal, 20)
                     .appearIn()

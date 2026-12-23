@@ -8,6 +8,7 @@ struct AuraeApp: App {
     init() {
         // The app draws its own floating tab bar.
         UITabBar.appearance().isHidden = true
+        Typeface.register()
         if Demo.isOn { Demo.seed(store) }
     }
 
@@ -36,7 +37,7 @@ struct AuraeApp: App {
             .preferredColorScheme(.dark)
             .tint(Theme.gold)
             .task {
-                if Demo.isOn { LaunchState.shared.revealed = true; phase = .done; return }
+                if Demo.isOn, !Demo.args.contains("-splash") { LaunchState.shared.revealed = true; phase = .done; return }
                 try? await Task.sleep(for: .seconds(3.1))
                 withAnimation(.timingCurve(0.55, 0, 0.2, 1, duration: 1.5)) { phase = .outro }
                 try? await Task.sleep(for: .seconds(0.35))
@@ -75,16 +76,16 @@ struct SplashView: View {
                 }
                 VStack(spacing: 10) {
                     Text("Aurae")
-                        .font(Theme.display(40))
+                        .font(Theme.display(44))
                         .foregroundStyle(Theme.cream)
-                        .tracking(titleShown ? 1 : 8)
+                        .tracking(titleShown ? 0 : 6)
                         .opacity(titleShown ? 1 : 0)
-                    Text("THE SCENT ENCYCLOPEDIA")
-                        .font(Theme.eyebrow).tracking(3)
+                    Text("The scent encyclopedia")
+                        .font(Theme.label(14))
                         .foregroundStyle(Theme.muted)
                         .opacity(titleShown ? 1 : 0)
                 }
-                .offset(y: 104)
+                .offset(y: 122)
             }
             .scaleEffect(phase == .intro ? 1 : 1.05)
             // Circular reveal: a hole opens from the centre of the ripple and widens to the edges.
@@ -118,7 +119,7 @@ private struct SplashPainter {
 
     func draw(_ ctx: inout GraphicsContext) {
         let cx = size.width / 2, cy = size.height / 2
-        let gold = Theme.gold
+        let gold = Mark.colors[0]
 
         // 1. Fine rain, fading in then easing off as the main drop lands.
         let rainAlpha = clamp(t / 0.3) * (1 - clamp((t - 0.9) / 0.6))
@@ -168,28 +169,25 @@ private struct SplashPainter {
             }
         }
 
-        // 4. Ripples spread out; the first settles into the logo ring.
+        // 4. Ripples spread out flat, like on water.
         for k in 0..<3 {
             let rt = t - hit - Double(k) * 0.16
             guard rt > 0 else { continue }
-            let p = clamp(rt / 1.1)
-            let radius = CGFloat(easeOut(p)) * (k == 0 ? 46 : CGFloat(80 + k * 40))
-            let alpha = k == 0 ? 0.85 : (1 - p) * 0.35
-            let ring = Path(ellipseIn: CGRect(x: cx - radius, y: cy - radius * (k == 0 ? 1 : 0.32), width: radius * 2,
-                                              height: radius * 2 * (k == 0 ? 1 : 0.32)))
-            ctx.stroke(ring, with: .color(gold.opacity(alpha)), lineWidth: k == 0 ? 1.2 : 0.8)
+            let p = clamp(rt / 1.2)
+            let radius = CGFloat(easeOut(p)) * CGFloat(120 + k * 50)
+            let ring = Path(ellipseIn: CGRect(x: cx - radius, y: cy + 30 - radius * 0.3, width: radius * 2, height: radius * 0.6))
+            ctx.stroke(ring, with: .color(Mark.colors[k].opacity((1 - p) * 0.5)), lineWidth: 1)
         }
 
-        // 5. The drop reappears inside the ring as the mark.
-        let mark = clamp((t - 1.15) / 0.5)
-        if mark > 0 {
-            let r: CGFloat = 8 + CGFloat(easeOut(mark)) * 3
-            var drop = Path()
-            drop.move(to: CGPoint(x: cx, y: cy - r * 2.2))
-            drop.addQuadCurve(to: CGPoint(x: cx + r, y: cy + r * 0.4), control: CGPoint(x: cx + r, y: cy - r * 0.9))
-            drop.addArc(center: CGPoint(x: cx, y: cy + r * 0.4), radius: r, startAngle: .degrees(0), endAngle: .degrees(180), clockwise: false)
-            drop.addQuadCurve(to: CGPoint(x: cx, y: cy - r * 2.2), control: CGPoint(x: cx - r, y: cy - r * 0.9))
-            ctx.stroke(drop, with: .color(gold.opacity(mark)), lineWidth: 1.1)
+        // 5. The drop splits into three notes, which swing open into the logo.
+        let grow = clamp((t - hit) / 0.55)
+        guard grow > 0 else { return }
+        let s = t - hit - 0.25
+        let open = s <= 0 ? 0 : 1 - exp(-4.2 * s) * cos(7.5 * s)     // a little overshoot, then still
+        ctx.blendMode = .screen
+        for i in 0..<3 {
+            let size = CGFloat(easeOut(grow)) * 132
+            ctx.fill(Mark.petal(i, center: CGPoint(x: cx, y: cy - 6), size: max(1, size), open: CGFloat(open)), with: .color(Mark.colors[i]))
         }
     }
 }

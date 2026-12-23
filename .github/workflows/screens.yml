@@ -15,7 +15,7 @@ jobs:
       - name: Build for simulator
         run: |
           xcodebuild -project Aurae.xcodeproj -scheme Aurae -configuration Debug -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build > xcodebuild.log 2>&1 || true
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build-for-testing > xcodebuild.log 2>&1 || true
           grep -E "error:|BUILD" xcodebuild.log | sort -u | head -60
           test -d build/Build/Products/Debug-iphonesimulator/Aurae.app
       - name: Take screenshots
@@ -32,9 +32,20 @@ jobs:
             xcrun simctl spawn "$UDID" launchctl list | grep -q aurae && echo "$n running" || echo "$n CRASHED"
           }
           sudo systemsetup -settimezone Asia/Bahrain >/dev/null 2>&1 || true
-          shot 01-perfume 35 -demo -screen perfume
-          shot 02-drawn 12 -demo -screen perfume -aurae.bottles.photos NO
-          shot 03-shelf 6 -demo -screen shelf
+          xcrun simctl io "$UDID" recordVideo --codec=h264 --force shots/walk.mp4 & REC=$!
+          sleep 3; echo "WALK $(date +%s) recording"
+          XCT=$(ls build/Build/Products/*.xctestrun | head -1)
+          xcodebuild test-without-building -xctestrun "$XCT" -destination "id=$UDID" > walk.log 2>&1 || true
+          kill -INT $REC; wait $REC || true
+          grep -E "WALK|error:|Test Case|\*\* TEST" walk.log | tee shots/walk.txt
+          shot 01-home 6 -demo
+          shot 02-layton 30 -demo -screen perfume
+          shot 03-web 25 -demo -screen web
+          shot 04-baccarat 30 -demo -screen p:baccarat-rouge
+          shot 05-gio 30 -demo -screen p:acqua-di-gi
+          shot 06-shelf 6 -demo -screen shelf
+          shot 07-more 6 -demo -screen more
+          shot 08-top 15 -demo -screen top
       - name: Put screenshots on a temporary branch
         if: always()
         run: |

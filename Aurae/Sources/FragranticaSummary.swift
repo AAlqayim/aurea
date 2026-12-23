@@ -248,7 +248,7 @@ private struct SourceBlock<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(title.uppercased()).font(Theme.eyebrow).tracking(1.8).foregroundStyle(Theme.muted)
+                Text(title).font(Theme.eyebrow).foregroundStyle(Theme.muted)
                 Spacer()
                 if let link {
                     Button { onOpen(link) } label: {
@@ -472,7 +472,7 @@ struct AccordLine: View {
     var delay: Double = 0
     var body: some View {
         HStack(spacing: 12) {
-            Circle().fill(Theme.color(forAccord: name.capitalized)).frame(width: 8, height: 8)
+            AuraOrb(color: Theme.color(forAccord: name.capitalized)).frame(width: 14, height: 14)
             Text(name.lowercased()).font(Theme.label(13)).foregroundStyle(Theme.cream.opacity(0.9))
                 .frame(width: 104, alignment: .leading)
             GeometryReader { g in
@@ -483,7 +483,7 @@ struct AccordLine: View {
                         .animation(.smooth(duration: 0.9).delay(delay), value: fraction)
                 }
             }
-            .frame(height: 4)
+            .frame(height: 8)
         }
     }
 }
@@ -607,6 +607,12 @@ struct WebPerfumeView: View {
 
     private var displayName: String { model.properName ?? Normal.title(perfume.name) }
 
+    /// The page is lit by how it smells; the bottle keeps the colours of the glass.
+    private var aura: [Color] {
+        let names = model.accordNames.isEmpty ? (FactsStore.shared.facts(perfume.asRemote.id)?.accords.map(\.name) ?? []) : model.accordNames
+        return names.isEmpty ? liquid : names.prefix(3).map { Theme.color(forAccord: $0.capitalized) }
+    }
+
     private var liquid: [Color] {
         if let p = model.palette { return p.liquid }
         let a = model.accordNames.prefix(3).map { Theme.color(forAccord: $0.capitalized) }
@@ -624,7 +630,7 @@ struct WebPerfumeView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     NavigationLink(value: Route.liveHouse(perfume.house)) {
                         HStack(spacing: 6) {
-                            Text(perfume.house.uppercased()).font(Theme.eyebrow).tracking(2)
+                            Text(perfume.house).font(Theme.eyebrow)
                             Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
                         }
                         .foregroundStyle(Theme.gold)
@@ -656,7 +662,7 @@ struct WebPerfumeView: View {
             }
         }
         .scrollIndicators(.hidden)
-        .background(AmbientBackground(colors: liquid))
+        .background(AmbientBackground(colors: aura, live: true))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {

@@ -266,7 +266,7 @@ struct SearchView: View {
     private var idle: some View {
         VStack(alignment: .leading, spacing: 30) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("EXPLORE").font(Theme.eyebrow).tracking(1.8).foregroundStyle(Theme.muted)
+                Text("Explore").font(Theme.eyebrow).foregroundStyle(Theme.muted)
                 NavigationLink(value: Route.top) {
                     EntryRow(symbol: "chart.bar", title: "Top charts", caption: "Highest-rated worldwide, by gender and year")
                 }
@@ -284,7 +284,7 @@ struct SearchView: View {
 
             if !recentlyViewed.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("RECENTLY VIEWED").font(Theme.eyebrow).tracking(1.8).foregroundStyle(Theme.muted)
+                    Text("Recently viewed").font(Theme.eyebrow).foregroundStyle(Theme.muted)
                         .padding(.horizontal, 20)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 12) {
@@ -311,7 +311,7 @@ struct SearchView: View {
             if !store.searches.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
-                        Text("RECENT SEARCHES").font(Theme.eyebrow).tracking(1.8).foregroundStyle(Theme.muted)
+                        Text("Recent searches").font(Theme.eyebrow).foregroundStyle(Theme.muted)
                         Spacer()
                         Button("Clear") { withAnimation(.smooth) { store.clearSearches() } }
                             .font(Theme.label(12)).foregroundStyle(Theme.gold)
@@ -336,7 +336,7 @@ struct SearchView: View {
             }
 
             VStack(alignment: .leading, spacing: 12) {
-                Text("TRY").font(Theme.eyebrow).tracking(1.8).foregroundStyle(Theme.muted)
+                Text("Try").font(Theme.eyebrow).foregroundStyle(Theme.muted)
                 FlowLayout(spacing: 8) {
                     ForEach(["Oud", "Vanilla", "Creed", "Rose", "Tom Ford", "Amber", "Iris", "Xerjoff"], id: \.self) { s in
                         Button { query = s } label: { Tag(text: s) }.buttonStyle(.plain)
@@ -384,7 +384,7 @@ struct SearchView: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text("PERFUMES").font(Theme.eyebrow).tracking(1.8).foregroundStyle(Theme.muted)
+                    Text("Perfumes").font(Theme.eyebrow).foregroundStyle(Theme.muted)
                     Spacer()
                     Text(statusText).font(Theme.label(12)).foregroundStyle(Theme.muted)
                         .contentTransition(.opacity)
@@ -481,7 +481,7 @@ struct HitPreview: View {
         VStack(spacing: 14) {
             FlaconView(liquid: hit.liquid, title: hit.name, subtitle: hit.house, animated: false, cap: hit.palette?.cap)
                 .frame(height: 200)
-            Text(hit.house.uppercased()).font(Theme.eyebrow).tracking(2).foregroundStyle(Theme.gold)
+            Text(hit.house).font(Theme.eyebrow).foregroundStyle(Theme.gold)
             Text(hit.name).font(Theme.display(26)).foregroundStyle(Theme.cream).multilineTextAlignment(.center)
             Text(hit.sources.joined(separator: " \u{00B7} ")).font(Theme.label(12)).foregroundStyle(Theme.muted)
         }

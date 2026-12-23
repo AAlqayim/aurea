@@ -103,7 +103,7 @@ struct ArticleView: View {
                     ForEach(Array(a.sections.enumerated()), id: \.offset) { i, s in
                         VStack(alignment: .leading, spacing: 8) {
                             Text(s.0).font(Theme.display(20)).foregroundStyle(Theme.gold)
-                            Text(s.1).font(.system(size: 17, design: .serif)).foregroundStyle(Theme.cream.opacity(0.9)).lineSpacing(5)
+                            Text(s.1).font(.system(size: 17, design: .default)).foregroundStyle(Theme.cream.opacity(0.9)).lineSpacing(5)
                         }
                         .appearIn(0.1 + Double(i) * 0.06)
                     }

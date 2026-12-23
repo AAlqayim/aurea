@@ -211,6 +211,7 @@ struct MoreView: View {
                 row(.journal, "Journal", "Guides and fragrance basics", "book.pages.fill")
                 row(.compare, "Compare", store.compare.isEmpty ? "Pick up to 3 from any perfume page" : "\(store.compare.count) selected", "square.split.2x1.fill")
                 row(.layering, "Layering", "Which of your perfumes work together", "square.2.layers.3d")
+                AppearanceCard()
                 BackupCard()
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -234,9 +235,9 @@ struct MoreView: View {
             HStack(spacing: 14) {
                 Image(systemName: symbol)
                     .font(.system(size: 20))
-                    .foregroundStyle(Theme.ink)
+                    .foregroundStyle(Theme.cream)
                     .frame(width: 48, height: 48)
-                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(Theme.surfaceHigh, in: Circle())
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(Theme.display(18)).foregroundStyle(Theme.cream)
                     Text(subtitle).font(Theme.label(13)).foregroundStyle(Theme.muted)

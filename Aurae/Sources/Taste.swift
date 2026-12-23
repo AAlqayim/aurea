@@ -363,7 +363,7 @@ struct LayeringView: View {
     private func side(_ i: ShelfItem, step: String) -> some View {
         NavigationLink(value: i.route) {
             VStack(spacing: 6) {
-                Text(step.uppercased()).font(Theme.eyebrow).tracking(1.6).foregroundStyle(Theme.muted)
+                Text(step).font(Theme.eyebrow).foregroundStyle(Theme.muted)
                 ItemBottle(item: i).frame(height: 104)
                 Text(i.name).font(Theme.label(15, .medium)).foregroundStyle(Theme.cream).lineLimit(2).multilineTextAlignment(.center)
                 Text(i.house).font(Theme.label(12)).foregroundStyle(Theme.muted).lineLimit(1)
