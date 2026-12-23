@@ -9,6 +9,10 @@ jobs:
   screens:
     runs-on: macos-15
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [screens, walk]
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen && xcodegen generate
@@ -32,12 +36,16 @@ jobs:
             xcrun simctl spawn "$UDID" launchctl list | grep -q aurae && echo "$n running" || echo "$n CRASHED"
           }
           sudo systemsetup -settimezone Asia/Bahrain >/dev/null 2>&1 || true
+          if [ "${{ matrix.part }}" = walk ]; then
           xcrun simctl io "$UDID" recordVideo --codec=h264 --force shots/walk.mp4 & REC=$!
-          sleep 3; echo "WALK $(date +%s) recording"
+          sleep 3; echo "WALK $(date +%s) recording" > shots/walk.txt
           XCT=$(ls build/Build/Products/*.xctestrun | head -1)
-          xcodebuild test-without-building -xctestrun "$XCT" -destination "id=$UDID" > walk.log 2>&1 || true
+          perl -e 'alarm 600; exec @ARGV' xcodebuild test-without-building -xctestrun "$XCT" -destination "id=$UDID" > walk.log 2>&1 || true
           kill -INT $REC; wait $REC || true
-          grep -E "WALK|error:|Test Case|\*\* TEST" walk.log | tee shots/walk.txt
+          grep -E "WALK|error:|Test Case|TEST|idle" walk.log >> shots/walk.txt || true
+          tail -20 walk.log >> shots/walk.txt
+          exit 0
+          fi
           shot 01-home 6 -demo
           shot 02-layton 30 -demo -screen perfume
           shot 03-web 25 -demo -screen web
@@ -49,6 +57,6 @@ jobs:
       - name: Put screenshots on a temporary branch
         if: always()
         run: |
-          cd shots && for f in *.png; do sips -Z 1100 "$f" >/dev/null; done
-          git init -q -b screens && git add . && git -c user.name=ci -c user.email=ci@example.com commit -qm "screens"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" screens
+          cd shots && for f in *.png; do [ -f "$f" ] && sips -Z 1100 "$f" >/dev/null; done; true
+          git init -q -b ${{ matrix.part }} && git add . && git -c user.name=ci -c user.email=ci@example.com commit -qm "screens"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ${{ matrix.part }}

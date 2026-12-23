@@ -5,7 +5,7 @@ final class Walk: XCTestCase {
     func testWalk() {
         continueAfterFailure = true
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-splash"]
+        app.launchArguments = ["-demo", "-splash", "-aurae.look.motion", "NO"]
         func mark(_ s: String) { print("WALK \(Date().timeIntervalSince1970) \(s)") }
         mark("launch"); app.launch()
         let card = app.descendants(matching: .any).matching(identifier: "hero-card").firstMatch
