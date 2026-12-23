@@ -1,0 +1,49 @@
+WALK 1798021349 recording
+Test Case '-[AuraeWalk.Walk testWalk]' started.
+WALK 1798021564.113137 launch
+    t =    11.40s         Wait for com.aalqayim.aurae to idle
+WALK 1798021590.810375 swipe
+    t =    27.97s     Wait for com.aalqayim.aurae to idle
+    t =    33.12s     Wait for com.aalqayim.aurae to idle
+WALK 1798021598.566788 open
+    t =    35.70s     Wait for com.aalqayim.aurae to idle
+    t =    37.58s     Wait for com.aalqayim.aurae to idle
+WALK 1798021613.912856 scroll
+    t =    51.57s     Wait for com.aalqayim.aurae to idle
+    t =    61.58s     Wait for com.aalqayim.aurae to idle
+    t =    66.86s     Wait for com.aalqayim.aurae to idle
+    t =    79.85s     Wait for com.aalqayim.aurae to idle
+WALK 1798021645.438861 close
+    t =    82.68s     Wait for com.aalqayim.aurae to idle
+    t =   115.70s     Wait for com.aalqayim.aurae to idle
+WALK 1798021684.384428 search
+    t =   121.53s     Wait for com.aalqayim.aurae to idle
+    t =   240.32s     Wait for com.aalqayim.aurae to idle
+WALK 1798021808.642242 notes
+    t =   245.79s     Wait for com.aalqayim.aurae to idle
+    t =   270.51s     Wait for com.aalqayim.aurae to idle
+WALK 1798021837.4999819 shelf
+    t =   274.63s     Wait for com.aalqayim.aurae to idle
+    t =   330.71s     Wait for com.aalqayim.aurae to idle
+WALK 1798021900.656939 more
+    t =   338.30s     Wait for com.aalqayim.aurae to idle
+    t =   249.96s     Check for interrupting elements affecting "Aurae" Application
+    t =   252.29s     Synthesize event
+    t =   252.80s         Find the Target Application 'com.aalqayim.aurae'
+    t =   256.54s         Find the Target Application 'com.aalqayim.aurae'
+    t =   259.46s         Find the Target Application 'com.aalqayim.aurae'
+    t =   270.51s     Wait for com.aalqayim.aurae to idle
+WALK 1798021837.4999819 shelf
+    t =   274.63s Tap Target Application 'com.aalqayim.aurae'[0.68, 0.93]
+    t =   274.63s     Wait for com.aalqayim.aurae to idle
+    t =   276.01s     Find the Target Application 'com.aalqayim.aurae'
+    t =   285.30s     Check for interrupting elements affecting "Aurae" Application
+    t =   294.28s     Synthesize event
+    t =   295.93s         Find the Target Application 'com.aalqayim.aurae'
+    t =   305.45s         Find the Target Application 'com.aalqayim.aurae'
+    t =   315.11s         Find the Target Application 'com.aalqayim.aurae'
+    t =   330.71s     Wait for com.aalqayim.aurae to idle
+WALK 1798021900.656939 more
+    t =   337.81s Tap Target Application 'com.aalqayim.aurae'[0.86, 0.93]
+    t =   338.30s     Wait for com.aalqayim.aurae to idle
+    t =   341.61s     Find the Target Application 'com.aalqayim.aurae'
