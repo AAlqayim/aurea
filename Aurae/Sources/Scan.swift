@@ -67,11 +67,25 @@ enum Recognise {
         return !w.isDisjoint(with: inspired.subtracting(["fragrance", "avenue", "corner", "broca", "orchid", "smart"]))
     }
 
+    /// Comparisons that are common knowledge, so they need no search. (words of the copy's name, house word, original, its house)
+    private static let wellKnown: [(String, String, String, String)] = [
+        ("khamrah", "lattafa", "Angels' Share", "Kilian Paris"), ("asad", "lattafa", "Sauvage Elixir", "Dior"),
+        ("fakhar black", "lattafa", "Y Eau de Parfum", "Yves Saint Laurent"), ("badee al oud oud for glory", "lattafa", "Oud for Greatness", "Initio"),
+        ("oud for glory", "lattafa", "Oud for Greatness", "Initio"), ("ana abiyedh rouge", "lattafa", "Baccarat Rouge 540", "Maison Francis Kurkdjian"),
+        ("club de nuit intense man", "armaf", "Aventus", "Creed"), ("club de nuit sillage", "armaf", "Silver Mountain Water", "Creed"),
+        ("club de nuit milestone", "armaf", "Millesime Imperial", "Creed"), ("club de nuit untold", "armaf", "Baccarat Rouge 540", "Maison Francis Kurkdjian"),
+        ("9 pm", "afnan", "Ultra Male", "Jean Paul Gaultier"), ("9pm", "afnan", "Ultra Male", "Jean Paul Gaultier"), ("supremacy silver", "afnan", "Aventus", "Creed"),
+        ("baroque rouge 540", "alhambra", "Baccarat Rouge 540", "Maison Francis Kurkdjian"), ("kismet angel", "alhambra", "Angels' Share", "Kilian Paris"),
+        ("salvo", "alhambra", "Sauvage", "Dior"), ("lovely cherie", "alhambra", "Lost Cherry", "Tom Ford"), ("jean lowe immortel", "alhambra", "L'Immensite", "Louis Vuitton"),
+        ("barakkat rouge 540", "world", "Baccarat Rouge 540", "Maison Francis Kurkdjian")]
+
     /// The famous perfume shops and reviewers most often compare this one to. Needs at least two of them to agree.
     @MainActor
     static func comparedTo(_ name: String, _ house: String) async -> SearchHit? {
         let key = "compared|" + Normal.key(name, house)
         var w = CommunityCache.get(key, WebPerfume.self, maxAge: 60 * 24 * 3600)
+        let n = Normal.words(name).split(separator: " ").filter { !["eau", "de", "parfum", "edp", "edt", "perfume"].contains($0) }.joined(separator: " ")
+        if let k = wellKnown.first(where: { $0.0 == n && words(house).contains($0.1) }) { w = WebPerfume(name: k.2, house: k.3) }
         if w == nil {
             let own = Set(telling(name) + telling(house))
             async let one = CommunityService.shared.talk(about: "\(name) \(house) inspired by which perfume")
@@ -96,7 +110,7 @@ enum Recognise {
                 CommunityCache.set(key, w)
                 return SearchHit(id: w.id, name: w.name, house: w.house, local: top.0)
             }
-            let said = originals(in: text).filter { !telling($0).isEmpty && !Set(telling($0)).isSubset(of: own) }
+            let said = originals(in: text).filter { !$0.localizedCaseInsensitiveContains("which perfume") && !$0.localizedCaseInsensitiveContains("DuckDuckGo") && !telling($0).filter { $0 != "search" }.isEmpty && !Set(telling($0)).isSubset(of: own) }
             guard said.count >= 2 else { return nil }
             var counts: [String: Int] = [:]
             for t in said { for x in Set(telling(t)) where !own.contains(x) { counts[x, default: 0] += 1 } }
@@ -743,7 +757,7 @@ struct ScanView: View {
             let s = await Recognise.read(drawn(rows)), r = await Recognise.perfumes(label: s.lines, store: store)
             Demo.log("label \(s.lines) -> \(r.prefix(4).map { $0.name + " / " + $0.house }) odd \(r.first.flatMap { Recognise.oddSpelling(of: $0, in: s.lines) } ?? "-")")
         }
-        for (n, h) in [("Khamrah", "Lattafa"), ("Club de Nuit Intense Man", "Armaf"), ("Jean Lowe Immortel", "Maison Alhambra"), ("9 PM", "Afnan"), ("Sauvage", "Dior")] {
+        for (n, h) in [("Khamrah", "Lattafa"), ("Club de Nuit Intense Man", "Armaf"), ("Jean Lowe Immortel", "Maison Alhambra"), ("9 PM", "Afnan"), ("Yara", "Lattafa"), ("Turathi Blue", "Afnan"), ("Hawas for Him", "Rasasi"), ("Sauvage", "Dior")] {
             let o = Recognise.isInspiredHouse(h) ? await Recognise.comparedTo(n, h) : nil
             Demo.log("compared \(n) / \(h) -> \(o.map { $0.name + " / " + $0.house } ?? "none")")
         }
