@@ -723,7 +723,7 @@ actor CommunityService {
     nonisolated static func remembered(parfumo url: String) -> ParfumoData? { CommunityCache.get("p|" + url, ParfumoData.self, maxAge: .infinity) }
 
     func fragrantica(_ url: String) async throws -> FragranticaData {
-        if let c = CommunityCache.get("f|" + url, FragranticaData.self), c.name != nil { return c }
+        if let c = CommunityCache.get("f|" + url, FragranticaData.self), c.name != nil, !(c.top + c.heart + c.base).isEmpty { return c }
         guard let u = URL(string: url) else { throw CommunityError.notFound }
         let html = try await html(u)
         let d = Parse.fragrantica(html, url: url)
@@ -733,10 +733,12 @@ actor CommunityService {
     }
 
     func parfumo(_ url: String) async throws -> ParfumoData {
-        if let c = CommunityCache.get("p|" + url, ParfumoData.self), c.name != nil { return c }
+        if let c = CommunityCache.get("p|" + url, ParfumoData.self), c.name != nil, !(c.top + c.heart + c.base).isEmpty { return c }
         guard let u = URL(string: url) else { throw CommunityError.notFound }
-        let html = try await html(u)
-        let d = Parse.parfumo(html, url: url)
+        var d = Parse.parfumo(try await html(u), url: url)
+        if d.scores.isEmpty, d.top.isEmpty, d.heart.isEmpty, let later = await BrowserLoader.second.rendered(u, js: "/Longevity|Top Notes|Heart Notes/.test(document.body.innerText) ? document.documentElement.outerHTML : ''", seconds: 5) {
+            d = Parse.parfumo(later, url: url)      // the ratings came in a moment after the page
+        }
         guard !d.scores.isEmpty || !d.top.isEmpty || !d.heart.isEmpty else { throw CommunityError.unreadable }
         CommunityCache.set("p|" + url, d)
         return d
@@ -761,6 +763,9 @@ enum Parse {
         var r = s
         for (k, v) in ["&amp;": "&", "&quot;": "\"", "&#39;": "'", "&apos;": "'", "&nbsp;": " ", "&lt;": "<", "&gt;": ">", "&eacute;": "é", "&egrave;": "è"] {
             r = r.replacingOccurrences(of: k, with: v)
+        }
+        while let m = r.firstMatch(of: /&#(\d{1,6});/) {
+            r.replaceSubrange(m.range, with: UInt32(m.1).flatMap(Unicode.Scalar.init).map { String(Character($0)) } ?? " ")
         }
         return r
     }
@@ -788,9 +793,14 @@ enum Parse {
             }
             d.accords = Array(d.accords.prefix(8))
         }
-        d.top = notes(html, from: "Top Notes", to: ["Middle Notes", "Base Notes"])
-        d.heart = notes(html, from: "Middle Notes", to: ["Base Notes"])
-        d.base = notes(html, from: "Base Notes", to: ["Vote for Ingredients", "Rating", "Performance", "Perfume Rating"])
+        // The page states its notes in one sentence that is there from the start; the pictures of them load later.
+        d.top = stated("top", plain); d.heart = stated("(?:middle|heart)", plain); d.base = stated("base", plain)
+        if d.top.isEmpty && d.heart.isEmpty && d.base.isEmpty { d.heart = features(plain) }
+        if d.top.isEmpty && d.heart.isEmpty && d.base.isEmpty {
+            d.top = notes(html, from: "Top Notes", to: ["Middle Notes", "Base Notes"])
+            d.heart = notes(html, from: "Middle Notes", to: ["Base Notes"])
+            d.base = notes(html, from: "Base Notes", to: ["Vote for Ingredients", "Rating", "Performance", "Perfume Rating"])
+        }
         if d.top.isEmpty && d.heart.isEmpty && d.base.isEmpty {
             d.heart = Array(noteLinks(html).prefix(20))
         }
@@ -831,6 +841,27 @@ enum Parse {
         if let m = html.firstMatch(of: /property="og:image"\s+content="([^"]+)"/) { d.shareImage = String(m.1) }
         if let id = url.firstMatch(of: /-(\d+)\.html/) { d.photo = "https://fimgs.net/mdimg/perfume-thumbs/375x500.\(id.1).jpg" }
         return d
+    }
+
+    /// "Top notes are A, B and C; middle notes are …"
+    private static func stated(_ tier: String, _ plain: String) -> [String] {
+        let s = plain.replacingOccurrences(of: "\n", with: " ")
+        guard let r = s.range(of: "\\b" + tier + "\\s+notes?\\s+(?:are|is)\\s+[^;.]{2,500}", options: [.regularExpression, .caseInsensitive]) else { return [] }
+        return names(String(s[r]).replacingOccurrences(of: "^.*?notes?\\s+(?:are|is)\\s+", with: "", options: [.regularExpression, .caseInsensitive]))
+    }
+    /// Perfumes without a pyramid: "The fragrance features A, B and C."
+    private static func features(_ plain: String) -> [String] {
+        let s = plain.replacingOccurrences(of: "\n", with: " ")
+        guard let r = s.range(of: "fragrance features\\s+[^;.]{2,500}", options: [.regularExpression, .caseInsensitive]) else { return [] }
+        return names(String(String(s[r]).dropFirst(18)))
+    }
+    private static func names(_ list: String) -> [String] {
+        var out: [String] = []
+        for part in list.replacingOccurrences(of: "\\s+and\\s+", with: ",", options: .regularExpression).components(separatedBy: ",") {
+            let n = part.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+            if n.count > 1, n.count < 40, !out.contains(n) { out.append(n) }
+        }
+        return Array(out.prefix(20))
     }
 
     private static func noteLinks(_ html: some StringProtocol) -> [String] {
@@ -1024,7 +1055,7 @@ final class BrowserLoader: NSObject, ObservableObject, WKNavigationDelegate {
             guard committed, let h = try? await webView.evaluateJavaScript(read) as? String, h.count > 400 else { continue }
             if !CommunityService.isChallenge(h) {
                 if arrived == nil { arrived = Date() }
-                let wants = url.path.hasPrefix("/perfume/") && !h.contains("/notes/")
+                let wants = url.path.hasPrefix("/perfume/") && h.range(of: "(top|base) notes? (are|is)|fragrance features", options: [.regularExpression, .caseInsensitive]) == nil
                 if !wants || Date().timeIntervalSince(arrived!) > 3 { return h }
                 continue
             }
@@ -1122,6 +1153,13 @@ extension CommunityService {
            let v = try? JSONDecoder().decode(VotesReader.Result.self, from: Data(json.utf8)) {
             d.seasons = v.seasons.compactMap { s in s.value.map { Weighted(name: s.name, strength: $0) } }
             d.longevity = v.longevity; d.sillage = v.sillage; d.gender = v.gender; d.value = v.value
+        }
+        if (d.top + d.heart + d.base).isEmpty, let u = URL(string: base.url),
+           let page = await BrowserLoader.shared.rendered(u, js: "document.documentElement.outerHTML", seconds: 2) {
+            let late = Parse.fragrantica(page, url: base.url)
+            d.top = late.top; d.heart = late.heart; d.base = late.base
+            Demo.log("late notes \(d.top.count)/\(d.heart.count)/\(d.base.count)")
+            if let r = page.range(of: "top notes", options: .caseInsensitive) { Demo.log("seen: " + Parse.text(String(page[r.lowerBound...].prefix(1500))).prefix(300).replacingOccurrences(of: "\n", with: "|")) }
         }
         if !d.hasPerformance { d = await fragranticaSummary(d) }
         if d.hasPerformance { CommunityCache.set("f|" + d.url, d) }
