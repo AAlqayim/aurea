@@ -6,7 +6,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.0"
+    MARKETING_VERSION: "2.1"
     CURRENT_PROJECT_VERSION: "1"
 targets:
   Aurae:
@@ -14,7 +14,7 @@ targets:
     platform: iOS
     sources:
       - Aurae/Sources
-      - Aurae/Resources
+      - path: Aurae/Resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.aalqayim.aurae

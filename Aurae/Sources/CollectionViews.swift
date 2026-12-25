@@ -150,6 +150,7 @@ private struct InsightsPage: View {
         let taste = Taste.learn(from: store)
         let forgotten = store.owned.filter { i in (store.wearLog[i.id]?.max()).map { Date().timeIntervalSince($0) > 30 * 86400 } ?? (store.wearLog.count > 2) }
         VStack(alignment: .leading, spacing: 34) {
+            YearBanner()
             if taste.isReady {
                 VStack(alignment: .leading, spacing: 16) {
                     SectionTitle("Your taste", caption: "From \(taste.evidence) perfumes, weighted by your stars")

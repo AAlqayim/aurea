@@ -687,8 +687,7 @@ struct LiveFamilyView: View {
                     let f = folio.detail
                     let name = f.family ?? familyId
                     VStack(alignment: .leading, spacing: 10) {
-                        AuraOrb(color: Theme.color(forScentoFamily: name)).frame(width: 64)
-                            .shadow(color: Theme.color(forScentoFamily: name).opacity(0.7), radius: 20)
+                        ScentObject(art: Sculpture.family(name), color: Theme.color(forScentoFamily: name), size: 120, floating: true)
                         Text(name).font(Theme.display(36)).foregroundStyle(Theme.cream)
                         if let d = f.definition { Text(d).font(.system(size: 16, design: .default)).foregroundStyle(Theme.cream.opacity(0.88)) }
                         if let n = f.perfumes { Pill(text: "\(n) perfumes", symbol: "drop.fill", color: Theme.gold) }

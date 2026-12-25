@@ -255,7 +255,7 @@ struct ShareCardView: View {
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             AuraFill(colors: accords.isEmpty ? liquid : accords.prefix(3).map { Theme.color(forAccord: $0.capitalized) })
-            FlaconView(liquid: liquid, title: name, subtitle: house, animated: false, allowPhoto: false)
+            FlaconView(liquid: liquid, title: name, subtitle: house, animated: false, allowPhoto: false, instant: true)
                 .frame(height: 340)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .padding(.top, 40)

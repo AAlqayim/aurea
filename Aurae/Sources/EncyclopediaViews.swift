@@ -32,7 +32,7 @@ struct NotesView: View {
                 .padding(.horizontal, 20)
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 4) {
                         familyChip(nil, title: "All")
                         ForEach(catalog.noteFamilies, id: \.self) { familyChip($0, title: $0) }
                     }
@@ -61,20 +61,24 @@ struct NotesView: View {
         return Button {
             withAnimation(Theme.bouncy) { family = value }
         } label: {
-            HStack(spacing: 6) {
-                if let value { AuraOrb(color: Theme.color(forFamily: value)).frame(width: 14) }
-                Text(title)
+            VStack(spacing: 6) {
+                if let value {
+                    ScentObject(art: Sculpture.family(value), color: Theme.color(forFamily: value), size: 58)
+                } else {
+                    AuraMark().frame(width: 50, height: 50).frame(width: 58, height: 58)
+                }
+                Text(title).font(Theme.label(12, .medium))
             }
-            .font(Theme.label(13, .semibold))
-            .padding(.horizontal, 14).padding(.vertical, 9)
-            .foregroundStyle(on ? Theme.ink : Theme.cream)
+            .frame(width: 84, height: 98)
+            .foregroundStyle(on ? Theme.cream : Theme.muted)
             .background {
                 if on {
-                    Capsule().fill(Theme.accent).matchedGeometryEffect(id: "fam", in: ns)
-                } else {
-                    Capsule().fill(Theme.surface)
+                    RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.surfaceHigh).matchedGeometryEffect(id: "fam", in: ns)
                 }
             }
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(on ? .isSelected : [])
         }
         .buttonStyle(PressableStyle())
     }
@@ -85,7 +89,7 @@ struct NoteTile: View {
     var body: some View {
         let c = Theme.color(forFamily: note.family)
         VStack(spacing: 10) {
-            AuraOrb(color: c).frame(width: 74)
+            ScentObject(art: Sculpture.note(note.name), color: c, size: 88)
             VStack(spacing: 2) {
                 Text(note.name).font(Theme.display(16)).foregroundStyle(Theme.cream).lineLimit(1).minimumScaleFactor(0.75)
                 Text(note.family).font(Theme.label(12)).foregroundStyle(Theme.muted)
@@ -116,7 +120,7 @@ struct NoteDetailView: View {
                                 .opacity(ripple ? 0 : 0.8)
                                 .animation(.easeOut(duration: 2.4).repeatForever(autoreverses: false).delay(Double(i) * 0.8), value: ripple)
                         }
-                        AuraOrb(color: c).frame(width: 128)
+                        ScentObject(art: Sculpture.note(note.name), color: c, size: 158, floating: true)
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 240)
@@ -180,7 +184,7 @@ struct AccordView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 6) {
-                    AuraOrb(color: c).frame(width: 84).padding(.bottom, 8)
+                    ScentObject(art: Sculpture.family(accord), color: c, size: 132, floating: true).padding(.bottom, 8)
                     Text(accord).font(Theme.display(36)).foregroundStyle(Theme.cream)
                     Text("\(list.count) fragrances where \(accord.lowercased()) leads").font(Theme.label(14)).foregroundStyle(Theme.muted)
                 }

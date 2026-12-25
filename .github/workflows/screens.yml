@@ -46,15 +46,20 @@ jobs:
           tail -20 walk.log >> shots/walk.txt
           exit 0
           fi
-          sleep 45
-          shot 00-warm 20 -demo
-          shot 01-baccarat 30 -demo -screen p:baccarat-rouge
-          shot 02-web 50 -demo -screen web
-          shot 03-notes 6 -demo -screen notes
-          shot 04-note 6 -demo -screen note
-          shot 05-foryou 25 -demo -screen foryou
-          shot 06-shelf 6 -demo -screen shelf
-          shot 07-top 20 -demo -screen top
+          sleep 40
+          shot 00-warm 15 -demo
+          shot 01-home 8 -demo
+          shot 02-foryou 12 -demo -screen foryou
+          shot 03-drawn-a 5 -demo -screen perfume -aurae.bottles.photos NO
+          shot 04-drawn-b 7 -demo -screen web -aurae.bottles.photos NO
+          shot 05-shelf 6 -demo -screen shelf -aurae.bottles.photos NO
+          shot 06-notes 6 -demo -screen notes
+          shot 07-note 6 -demo -screen note
+          shot 08-insights 6 -demo -screen insights
+          xcrun simctl terminate "$UDID" com.aalqayim.aurae || true
+          xcrun simctl launch "$UDID" com.aalqayim.aurae -demo -screen year; for i in 1 2 3 4 5 6 7 8 9; do sleep 4; xcrun simctl io "$UDID" screenshot shots/09-year-$i.png; done
+          shot 10-top 15 -demo -screen top -aurae.bottles.photos NO
+          shot 11-browse 6 -demo -screen browse
       - name: Put screenshots on a temporary branch
         if: always()
         run: |

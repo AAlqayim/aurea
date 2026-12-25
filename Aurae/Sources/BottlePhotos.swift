@@ -116,7 +116,7 @@ struct PhotoBottle: View {
     }
 }
 
-/// Top of every perfume page: the real photo when there is one, otherwise Aurae's drawing.
+/// Top of every perfume page: the real photo when there is one, otherwise Aurae's 3D bottle.
 struct HeroBottle: View {
     let name: String
     let house: String
@@ -146,9 +146,9 @@ struct HeroBottle: View {
             .frame(height: 300)
             if img != nil {
                 HStack(spacing: 6) {
-                    Text(photos ? "Photo: Fragrantica" : "Drawn by Aurae")
+                    Text(photos ? "Photo: Fragrantica" : "Aurae 3D bottle")
                     Text("\u{00B7}")
-                    Button(photos ? "Show drawing" : "Show photo") { withAnimation(.smooth(duration: 0.4)) { photos.toggle() } }
+                    Button(photos ? "Show 3D bottle" : "Show photo") { withAnimation(.smooth(duration: 0.4)) { photos.toggle() } }
                         .foregroundStyle(Theme.gold)
                 }
                 .font(Theme.label(12)).foregroundStyle(Theme.muted)

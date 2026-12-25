@@ -15,7 +15,9 @@ struct DiscoverView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
                 header.appearIn()
+                if Demo.screen == "browse" { accordGrid }
                 if Demo.screen != "foryou" { heroCarousel.appearIn(0.05) }
+                if YearSummary.inSeason, store.owned.count >= YearSummary.needed { YearBanner() }
                 TodaysPick()
                 ForYou()
 
@@ -130,12 +132,14 @@ struct DiscoverView: View {
     }
 
     private var accordGrid: some View {
-        let accords = Array(catalog.allAccords.prefix(12))
+        // The most common accord for each sculpture, so no two tiles look alike.
+        var seen = Set<String>()
+        let accords = Array(catalog.allAccords.filter { a in Sculpture.family(a).map { seen.insert($0).inserted } ?? false }.prefix(12))
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 20) {
             ForEach(accords, id: \.self) { a in
                 NavigationLink(value: Route.accord(a)) {
                     VStack(spacing: 9) {
-                        AuraOrb(color: Theme.color(forAccord: a)).frame(width: 62)
+                        ScentObject(art: Sculpture.family(a), color: Theme.color(forAccord: a), size: 70)
                         Text(a).font(Theme.label(13)).foregroundStyle(Theme.cream).lineLimit(1).minimumScaleFactor(0.8)
                     }
                     .frame(maxWidth: .infinity)
@@ -207,5 +211,6 @@ struct HeroCard: View {
         }
         .frame(height: 420)
         .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+        .modifier(ZoomMark())
     }
 }

@@ -125,6 +125,22 @@ extension EnvironmentValues {
     var zoomSpace: Namespace.ID? { get { self[ZoomSpaceKey.self] } set { self[ZoomSpaceKey.self] = newValue } }
 }
 
+/// Marks the picture part of a card as what grows. Only the picture: the rounded clip would cut into any text below it.
+struct ZoomMark: ViewModifier {
+    struct ID { let id: UUID; let radius: CGFloat }
+    @Environment(\.zoomMark) private var mark
+    @Environment(\.zoomSpace) private var space
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *), let space, let mark {
+            content.matchedTransitionSource(id: mark.id, in: space) { $0.clipShape(.rect(cornerRadius: mark.radius)) }
+        } else { content }
+    }
+}
+private struct ZoomMarkKey: EnvironmentKey { static let defaultValue: ZoomMark.ID? = nil }
+extension EnvironmentValues {
+    var zoomMark: ZoomMark.ID? { get { self[ZoomMarkKey.self] } set { self[ZoomMarkKey.self] = newValue } }
+}
+
 struct ZoomStyle: ButtonStyle {
     let route: Route
     var radius: CGFloat = 24
@@ -137,13 +153,9 @@ struct ZoomStyle: ButtonStyle {
         let pressed: Bool
         let label: L
         @State private var id = UUID()
-        @Environment(\.zoomSpace) private var space
         var body: some View {
-            Group {
-                if #available(iOS 18.0, *), let space {
-                    label.matchedTransitionSource(id: id, in: space) { $0.clipShape(.rect(cornerRadius: radius)) }
-                } else { label }
-            }
+            label
+            .environment(\.zoomMark, ZoomMark.ID(id: id, radius: radius))
             .scaleEffect(pressed ? 0.97 : 1)
             .animation(.spring(response: 0.28, dampingFraction: 0.7), value: pressed)
             .onChange(of: pressed) { _, now in if now { ZoomLink.pressed(route, id) } }
@@ -181,6 +193,7 @@ struct ScentCard<Bottle: View>: View {
             }
             .frame(width: width, height: width * 1.28)
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .modifier(ZoomMark())
             VStack(alignment: .leading, spacing: 3) {
                 Text(name).font(Theme.display(17)).foregroundStyle(Theme.cream).lineLimit(1)
                 Text(house).font(Theme.label(13)).foregroundStyle(Theme.cream.opacity(0.75)).lineLimit(1)
