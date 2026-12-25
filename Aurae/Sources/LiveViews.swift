@@ -153,32 +153,39 @@ struct LivePerfumeView: View {
     @State private var neighbours: [ScentoRef] = []
     @State private var community = CommunityModel()
 
+    @State private var solid = false
+
     private var userId: String { ref.id }
+    private var folio: Folio<ScentoPerfume>? { if case .loaded(let f) = state { return f }; return nil }
+    private var scentoLoading: Bool { if case .loading = state { return true }; return false }
+    private var saved: ScentFacts? { FactsStore.shared.facts(userId) }
+    private var accords: [Weighted] { community.accords.isEmpty ? saved?.accords ?? [] : community.accords }
+    /// Scento's pyramid when it has one, otherwise the one the communities list.
+    private var notes: (top: [String], heart: [String], base: [String]) {
+        if let p = folio?.detail.pyramid {
+            let t = (p.top ?? [], p.heart ?? [], p.base ?? [])
+            if [t.0, t.1, t.2].filter({ !$0.isEmpty }).count >= 2 { return t }
+        }
+        return community.notes ?? (saved?.top ?? [], saved?.heart ?? [], saved?.base ?? [])
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 header
-                switch state {
-                case .loading:
-                    LoadingView()
-                case .failed(let msg):
-                    ErrorCard(message: msg) { Task { await load() } }
-                case .loaded(let folio):
-                    details(folio)
-                }
+                details(folio)
                 TabBarSpacer()
             }
         }
         .scrollIndicators(.hidden)
         .background(AmbientBackground(colors: liveColors, live: true))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                CompareButton(id: userId).environment(\.bareIcons, true)
-                ShareCardButton(card: ShareCardView(name: ref.name, house: ref.house, liquid: liveColors,
-                                                    accords: [], rating: store.entry(userId).rating)).environment(\.bareIcons, true)
-            }
+        .onScrollGeometryChangeCompat { let v = $0 > 300; if v != solid { solid = v } }
+        .navigationBarBackButtonHidden()
+        .toolbar(.hidden, for: .navigationBar)
+        .overlay(alignment: .top) {
+            PerfumeBar(title: ref.name, id: userId,
+                       card: ShareCardView(name: ref.name, house: ref.house, liquid: liveColors,
+                                           accords: accords.map(\.name), rating: store.entry(userId).rating), solid: solid)
         }
         .task { await load() }
         .onAppear { store.register(ref); store.viewed(ref.id) }
@@ -195,7 +202,7 @@ struct LivePerfumeView: View {
                        cap: (community.palette ?? PaletteStore.get(ref.name, ref.house))?.cap, photoURL: community.photo)
                 .animation(.smooth(duration: 0.8), value: community.palette)
                 .frame(maxWidth: .infinity)
-                .padding(.top, 10)
+                .padding(.top, 58)
             if !ref.house.isEmpty {
                 NavigationLink(value: Route.liveHouse(ref.house)) {
                     HStack(spacing: 4) {
@@ -207,6 +214,14 @@ struct LivePerfumeView: View {
                 }
             }
             Text(ref.name).font(Theme.display(38)).foregroundStyle(Theme.cream)
+            FlowLayout(spacing: 6) {
+                if let g = community.audience { Pill(text: g, symbol: Theme.symbol(forGender: g), color: Theme.cream) }
+                if let c = folio?.detail.concentration { Pill(text: Normal.title(c.lowercased()), symbol: "drop.fill", color: Theme.cream) }
+                if let y = folio?.detail.year ?? community.year { Pill(text: String(y), symbol: "calendar", color: Theme.cream) }
+                if let f = folio?.detail.family {
+                    NavigationLink(value: Route.liveFamily(f.scentoSlug)) { Pill(text: f, color: Theme.color(forScentoFamily: f)) }
+                }
+            }
             ShelfButtons(perfumeId: userId)
             LikeRating(perfumeId: userId)
             TasteMatchCard(id: userId)
@@ -215,30 +230,20 @@ struct LivePerfumeView: View {
         .appearIn()
     }
 
-    @ViewBuilder
-    private func details(_ folio: Folio<ScentoPerfume>) -> some View {
-        let p = folio.detail
-        VStack(alignment: .leading, spacing: 26) {
-            FlowLayout(spacing: 6) {
-                if let c = p.concentration { Pill(text: c.capitalized, symbol: "drop.fill", color: Theme.cream) }
-                if let y = p.year { Pill(text: String(y), symbol: "calendar", color: Theme.cream) }
-                if let f = p.family {
-                    NavigationLink(value: Route.liveFamily(f.scentoSlug)) {
-                        Pill(text: f, symbol: "circle.hexagongrid.fill", color: Theme.color(forScentoFamily: f))
-                    }
-                }
-                if let s = p.subfamily { Pill(text: s, color: Theme.color(forScentoFamily: s)) }
-            }
-            .padding(.horizontal, 20)
+    private func details(_ folio: Folio<ScentoPerfume>?) -> some View {
+        let p = folio?.detail
+        return VStack(alignment: .leading, spacing: 30) {
+            ScentProfile(accords: accords, top: notes.top, heart: notes.heart, base: notes.base, flat: p?.notes ?? [],
+                         signature: p?.signature_materials ?? [], loading: community.reading || scentoLoading)
 
-            if let character = p.character ?? folio.lede {
-                block("Character") {
+            if let character = p?.character ?? folio?.lede {
+                block("About") {
                     VStack(alignment: .leading, spacing: 12) {
                         Text(character)
                             .font(.system(size: 16, design: .default))
                             .foregroundStyle(Theme.cream.opacity(0.9))
                             .lineSpacing(4)
-                        if let words = p.character_words, !words.isEmpty {
+                        if let words = p?.character_words, !words.isEmpty {
                             FlowLayout(spacing: 6) {
                                 ForEach(words, id: \.self) { Pill(text: $0, color: Theme.gold) }
                             }
@@ -247,23 +252,15 @@ struct LivePerfumeView: View {
                 }
             }
 
-            if let pyr = p.pyramid {
-                block("Fragrance notes") { LivePyramid(pyramid: pyr, signature: p.signature_materials ?? []) }
-            } else if let notes = p.notes, !notes.isEmpty {
-                block("Notes") {
-                    FlowLayout(spacing: 8) { ForEach(notes, id: \.self) { LiveNoteChip(name: $0) } }
-                }
-            }
-
-            if let perfumer = p.perfumer {
+            if let perfumer = p?.perfumer {
                 block("Perfumer") {
                     Label(perfumer, systemImage: "person.crop.circle.fill")
                         .font(Theme.label(16, .semibold)).foregroundStyle(Theme.cream)
                 }
             }
 
-            if let wears = p.wears {
-                block("When it shines") { WearsRow(wears: wears) }
+            if let wears = p?.wears {
+                block("When to wear it") { WearsRow(wears: wears) }
             }
 
             CommunityPanel(name: ref.name, house: ref.house, model: community)
@@ -282,7 +279,7 @@ struct LivePerfumeView: View {
                 }
             }
 
-            ScentoCredit(link: folio.scento_page)
+            if let folio { ScentoCredit(link: folio.scento_page) }
         }
         .appearIn(0.05)
     }
@@ -362,19 +359,13 @@ struct LiveNoteChip: View {
 
     var body: some View {
         let local = Catalog.shared.notes.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
-        let family = local?.family ?? "Other"
+        let family = local?.family ?? Sculpture.guessFamily(name)
         NavigationLink(value: local.map { Route.note($0.id) } ?? Route.liveNote(name)) {
-            HStack(spacing: 8) {
-                ZStack {
-                    Circle().fill(Theme.color(forFamily: family).gradient)
-                    Image(systemName: Theme.symbol(forFamily: family))
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.black.opacity(0.6))
-                }
-                .frame(width: 24, height: 24)
+            HStack(spacing: 7) {
+                ScentObject(art: Sculpture.note(name), color: Theme.color(forFamily: family), size: 30)
                 Text(name).font(Theme.label(13, .medium)).foregroundStyle(Theme.cream)
             }
-            .padding(.leading, 5).padding(.trailing, 12).padding(.vertical, 5)
+            .padding(.leading, 6).padding(.trailing, 13).padding(.vertical, 4)
             .background(Theme.surfaceHigh, in: Capsule())
             .overlay(Capsule().strokeBorder(signature ? Theme.gold : .clear, lineWidth: 1.5))
         }
@@ -736,6 +727,8 @@ struct LiveNoteView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                ScentObject(art: Sculpture.note(name), color: Theme.color(forFamily: Sculpture.guessFamily(name)), size: 158, floating: true)
+                    .frame(maxWidth: .infinity)
                 Text(name).font(Theme.display(38)).foregroundStyle(Theme.cream).padding(.horizontal, 20)
                 LiveNoteSection(name: name)
                 TabBarSpacer()

@@ -91,6 +91,14 @@ enum Theme {
         }
     }
 
+    static func symbol(forGender g: String) -> String {
+        switch g {
+        case "Feminine": "figure.stand.dress"
+        case "Masculine": "figure.stand"
+        default: "figure.2"
+        }
+    }
+
     static func gradient(for perfume: Perfume) -> [Color] {
         let cs = perfume.accords.prefix(3).map { color(forAccord: $0.name) }
         return cs.isEmpty ? [gold, copper] : cs

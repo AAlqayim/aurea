@@ -39,6 +39,7 @@ struct CollectionView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(AmbientBackground())
+        .modifier(StatusFade())
         .toolbar(.hidden, for: .navigationBar)
         .sensoryFeedback(.selection, trigger: shelf)
     }
@@ -228,6 +229,7 @@ struct MoreView: View {
             .padding(20)
         }
         .background(AmbientBackground())
+        .modifier(StatusFade())
         .toolbar(.hidden, for: .navigationBar)
     }
 

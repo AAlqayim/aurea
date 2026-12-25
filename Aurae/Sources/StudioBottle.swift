@@ -210,7 +210,6 @@ struct StudioBottle: View {
         let at = abs(angle) / Studio.step, i = min(Studio.frames - 1, Int(at)), f = at - Double(i)
         let dims = look.shape.size, h = size.height
         let a = frame(i) ?? frames.values.first, b = f > 0.02 && i + 1 < Studio.frames ? frame(i + 1) : nil
-        let lean = look.shape.turns ? angle : angle * 0.25     // a flat label can only slide so far round a cylinder
         return ZStack {
             Ellipse().fill(RadialGradient(colors: [.black.opacity(0.62), .black.opacity(0.2), .clear], center: .center, startRadius: 0, endRadius: h * dims.w * 0.72))
                 .frame(width: h * dims.w * 1.44, height: h * dims.w * 1.44).scaleEffect(y: 0.13)
@@ -221,9 +220,14 @@ struct StudioBottle: View {
                     if let b { Image(uiImage: b).resizable().interpolation(.high).opacity(f) }
                 }
                 .scaleEffect(x: angle < 0 ? -1 : 1)
-                label(h, dims)
-                    .rotation3DEffect(.degrees(lean), axis: (x: 0, y: 1, z: 0), perspective: 0.25)
-                    .position(x: size.width / 2 + sin(lean * .pi / 180) * dims.d / 2 * h, y: h * (0.925 - dims.h * 0.42 + 0.01))
+                Group {
+                    if look.shape.turns {
+                        label(h, dims).modifier(PlateOnGlass(angle: angle, dims: dims, canvas: size))
+                    } else {
+                        wrapped(angle, dims, size)
+                    }
+                }
+                .frame(width: size.width, height: size.height, alignment: .topLeading)
                     .transition(.opacity)
             }
         }
@@ -234,8 +238,37 @@ struct StudioBottle: View {
 
     // MARK: Label
 
+    /// A paper label curved around the round bottle: drawn as narrow strips, each placed where the glass really is.
+    private func wrapped(_ angle: Double, _ d: (w: CGFloat, h: CGFloat, d: CGFloat), _ size: CGSize) -> some View {
+        Canvas { ctx, canvas in
+            guard let sym = ctx.resolveSymbol(id: 0) else { return }
+            let r = d.w / 2 + 0.001, half = (sym.size.width / canvas.height) / 2 / r, tall = sym.size.height / canvas.height
+            let mid = BottleLens.foot + d.h * 0.42, turn = angle * .pi / 180, n = 18
+            func at(_ u: CGFloat, _ v: CGFloat) -> CGPoint {
+                let a = (u - 0.5) * 2 * half + turn
+                return BottleLens.project(x: r * sin(a), y: -r * cos(a), z: mid + (0.5 - v) * tall, in: canvas)
+            }
+            for i in 0..<n {
+                let u0 = CGFloat(i) / CGFloat(n), u1 = CGFloat(i + 1) / CGFloat(n)
+                let a = at(u0, 0), b = at(u1, 0), c = at(u0, 1), x0 = u0 * sym.size.width, dx = sym.size.width / CGFloat(n), dy = sym.size.height
+                let m = CGAffineTransform(a: (b.x - a.x) / dx, b: (b.y - a.y) / dx, c: (c.x - a.x) / dy, d: (c.y - a.y) / dy, tx: 0, ty: 0)
+                var s = ctx
+                s.translateBy(x: a.x, y: a.y)
+                s.concatenate(m)
+                s.translateBy(x: -x0, y: 0)
+                let strip = Path(CGRect(x: x0, y: 0, width: dx + (i == n - 1 ? 0 : dx * 0.12), height: dy))
+                s.clip(to: strip)
+                s.draw(sym, at: .zero, anchor: .topLeading)
+                let away = 1 - cos(((u0 + u1) / 2 - 0.5) * 2 * half + turn)
+                s.fill(strip, with: .color(.black.opacity(min(0.5, Double(away) * 0.75))))
+            }
+        } symbols: {
+            label(size.height, d, shadow: false).tag(0)
+        }
+    }
+
     private var dark: Bool { look.tone == "b" }
-    private func label(_ h: CGFloat, _ d: (w: CGFloat, h: CGFloat, d: CGFloat)) -> some View {
+    private func label(_ h: CGFloat, _ d: (w: CGFloat, h: CGFloat, d: CGFloat), shadow: Bool = true) -> some View {
         let k = h / 300, w = d.w * h * (look.shape == .tall ? 0.72 : 0.62)
         let ink = dark ? Color(red: 0.93, green: 0.90, blue: 0.85) : Color(red: 0.13, green: 0.10, blue: 0.12)
         let paper = dark ? Color(red: 0.07, green: 0.07, blue: 0.08) : Color(red: 0.965, green: 0.945, blue: 0.915)
@@ -262,7 +295,45 @@ struct StudioBottle: View {
         .background {
             RoundedRectangle(cornerRadius: 1.6 * k).fill(LinearGradient(colors: [paper, paper.opacity(0.94)], startPoint: .top, endPoint: .bottom))
                 .overlay(RoundedRectangle(cornerRadius: 1.2 * k).strokeBorder(ink.opacity(0.22), lineWidth: 0.6 * k).padding(2.4 * k))
-                .shadow(color: .black.opacity(0.35), radius: 2 * k, y: 1.2 * k)
+                .shadow(color: .black.opacity(shadow ? 0.35 : 0), radius: 2 * k, y: 1.2 * k)
         }
+    }
+}
+
+/// The Blender camera, so anything drawn over a render lines up with it. Units are canvas heights; the bottle stands on z = foot.
+enum BottleLens {
+    static let foot: CGFloat = 0.075
+    private static let distance: CGFloat = 0.5 / (12 / 85), pitch: CGFloat = 7 * .pi / 180
+    static func project(x: CGFloat, y: CGFloat, z: CGFloat, in canvas: CGSize) -> CGPoint {
+        let v = z - 0.5
+        let depth = distance + y * cos(pitch) - v * sin(pitch), k = distance / depth
+        return CGPoint(x: canvas.width / 2 + x * k * canvas.height, y: canvas.height / 2 - (y * sin(pitch) + v * cos(pitch)) * k * canvas.height)
+    }
+}
+
+/// Lays a flat label on the front of the bottle, turning and foreshortening exactly as the glass does.
+struct PlateOnGlass: GeometryEffect {
+    let angle: Double
+    let dims: (w: CGFloat, h: CGFloat, d: CGFloat)
+    let canvas: CGSize
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        guard size.width > 0, size.height > 0, canvas.height > 0 else { return ProjectionTransform() }
+        let a = CGFloat(angle * .pi / 180), w = size.width / canvas.height, t = size.height / canvas.height, mid = BottleLens.foot + dims.h * 0.42
+        func at(_ u: CGFloat, _ v: CGFloat) -> CGPoint {
+            let x = (u - 0.5) * w, y = -dims.d / 2 - 0.001
+            return BottleLens.project(x: x * cos(a) - y * sin(a), y: x * sin(a) + y * cos(a), z: mid + (0.5 - v) * t, in: canvas)
+        }
+        // The projective map that takes the label's own rectangle to those four corners.
+        let p0 = at(0, 0), p1 = at(1, 0), p2 = at(1, 1), p3 = at(0, 1)
+        let dx1 = p1.x - p2.x, dy1 = p1.y - p2.y, dx2 = p3.x - p2.x, dy2 = p3.y - p2.y
+        let sx = p0.x - p1.x + p2.x - p3.x, sy = p0.y - p1.y + p2.y - p3.y, den = dx1 * dy2 - dx2 * dy1
+        guard abs(den) > 1e-9 else { return ProjectionTransform() }
+        let g = (sx * dy2 - dx2 * sy) / den, k = (dx1 * sy - sx * dy1) / den
+        var m = ProjectionTransform()
+        m.m11 = (p1.x - p0.x + g * p1.x) / size.width;  m.m12 = (p1.y - p0.y + g * p1.y) / size.width;  m.m13 = g / size.width
+        m.m21 = (p3.x - p0.x + k * p3.x) / size.height; m.m22 = (p3.y - p0.y + k * p3.y) / size.height; m.m23 = k / size.height
+        m.m31 = p0.x; m.m32 = p0.y; m.m33 = 1
+        return m
     }
 }

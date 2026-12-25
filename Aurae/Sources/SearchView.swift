@@ -214,6 +214,7 @@ struct SearchView: View {
         }
         .scrollDismissesKeyboard(.immediately)
         .background(AmbientBackground())
+        .modifier(StatusFade())
         .toolbar(.hidden, for: .navigationBar)
         .task(id: query) { await model.run(query) }
         .sheet(isPresented: $showNoteFinder) {

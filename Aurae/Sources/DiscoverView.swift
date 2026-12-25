@@ -59,6 +59,7 @@ struct DiscoverView: View {
         }
         .scrollIndicators(.hidden)
         .background(AmbientBackground(colors: heroColors).animation(.easeInOut(duration: 1.2), value: heroIndex))
+        .modifier(StatusFade())
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { if heroIndex == nil { heroIndex = hero.first?.id } }
         .task {

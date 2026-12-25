@@ -53,6 +53,7 @@ struct NotesView: View {
             .padding(.top, 8)
         }
         .background(AmbientBackground(colors: [Theme.color(forFamily: family ?? "Green"), Theme.copper]))
+        .modifier(StatusFade())
         .toolbar(.hidden, for: .navigationBar)
     }
 
@@ -127,7 +128,7 @@ struct NoteDetailView: View {
                     .onAppear { ripple = true }
 
                     VStack(alignment: .leading, spacing: 8) {
-                        Pill(text: note.family, symbol: Theme.symbol(forFamily: note.family), color: c)
+                        Pill(text: note.family, color: c)
                         Text(note.name).font(Theme.display(38)).foregroundStyle(Theme.cream)
                         Text(note.summary).font(.system(size: 16, design: .default)).foregroundStyle(Theme.cream.opacity(0.85))
                     }

@@ -152,17 +152,50 @@ enum Normal {
     }
     static func key(_ name: String, _ house: String) -> String { words(name) + "|" + words(house) }
 
-    /// How well a found (name, house) matches the one we want. 0 = no match.
-    static func match(_ name: String, _ house: String, want wn: String, _ wh: String) -> Int {
-        let n = words(name), h = words(house), a = words(wn), b = words(wh)
-        var s = 0
-        if n == a { s += 10 } else if n.hasPrefix(a) || a.hasPrefix(n) { s += 6 } else if n.contains(a) || a.contains(n) { s += 3 }
-        let hw = Set(h.split(separator: " ")), bw = Set(b.split(separator: " "))
-        if h == b { s += 6 } else if !hw.isDisjoint(with: bw) { s += 3 }
-        for flanker in ["intense", "extrait", "parfum", "elixir", "absolu", "sport", "night", "noir", "eau fraiche", "privee"] {
-            if n.contains(flanker) != a.contains(flanker) { s -= 2 }
+    private static let filler: Set<String> = ["de", "du", "des", "la", "le", "les", "l", "d", "of", "the", "a", "an", "and", "by", "for", "et"]
+    private static let trade: Set<String> = ["perfumes", "perfume", "parfums", "parfum", "fragrances", "fragrance", "paris", "london", "house", "maison", "prives", "beauty", "cosmetics"]
+
+    /// The words that tell a perfume apart, without the house, the concentration or "for women".
+    private static func core(_ name: String, _ house: String) -> (words: [String], extrait: Bool) {
+        var s = " " + words(name) + " "
+        let extrait = s.contains(" extrait ")
+        for p in ["for women and men", "for women", "for men", "eau de parfum", "eau de toilette", "eau de cologne", "extrait de parfum", "extrait", "edp", "edt", "edc"] {
+            s = s.replacingOccurrences(of: " " + p + " ", with: " ")
         }
-        return n.isEmpty ? 0 : max(0, s)
+        let all = s.split(separator: " ").map(String.init), h = Set(words(house).split(separator: " ").map(String.init))
+        let noHouse = all.filter { !h.contains($0) && !filler.contains($0) }
+        let kept = noHouse.isEmpty ? all.filter { !filler.contains($0) } : noHouse
+        return ((kept.isEmpty ? all : kept).sorted(), extrait)
+    }
+
+    private static func oneLetterApart(_ a: String, _ b: String) -> Bool {
+        let x = Array(a), y = Array(b)
+        guard abs(x.count - y.count) <= 1, min(x.count, y.count) >= 5 else { return false }
+        var i = 0
+        while i < min(x.count, y.count), x[i] == y[i] { i += 1 }
+        var j = 0
+        while j < min(x.count, y.count) - i, x[x.count - 1 - j] == y[y.count - 1 - j] { j += 1 }
+        return max(x.count, y.count) - i - j <= 1
+    }
+
+    /// How well a found (name, house) matches the one we want. 16 = certain, `accept` and above = safe to use, 0 = different house.
+    /// "Sauvage" never matches "Sauvage Elixir": an extra word means another perfume.
+    static let certain = 16, accept = 11
+    static func match(_ name: String, _ house: String, want wn: String, _ wh: String) -> Int {
+        let n = core(name, house), a = core(wn, wh)
+        guard !n.words.isEmpty, !a.words.isEmpty else { return 0 }
+        let h = Set(words(house).split(separator: " ").map(String.init)).subtracting(trade).subtracting(filler)
+        let w = Set(words(wh).split(separator: " ").map(String.init)).subtracting(trade).subtracting(filler)
+        var s: Int
+        if h.isEmpty || w.isEmpty { s = 3 } else if h.isSubset(of: w) || w.isSubset(of: h) { s = 6 } else if !h.isDisjoint(with: w) { s = 3 } else { return 0 }
+        if n.words == a.words { s += 10 }
+        else if oneLetterApart(n.words.joined(), a.words.joined()) { s += 8 }
+        else {
+            let x = Set(n.words), y = Set(a.words)
+            if x.isSubset(of: y) || y.isSubset(of: x) { s += max(0, 5 - x.symmetricDifference(y).count) }
+        }
+        if n.extrait != a.extrait { s -= 3 }
+        return max(0, s)
     }
 }
 
@@ -181,7 +214,9 @@ enum CommunityError: LocalizedError {
 // MARK: - Cache
 
 enum CommunityCache {
-    private static let maxAge: TimeInterval = 7 * 24 * 3600
+    static let maxAge: TimeInterval = 7 * 24 * 3600
+    /// Page addresses hardly ever change, so once found they are kept for half a year.
+    static let addressAge: TimeInterval = 180 * 24 * 3600
     private struct Entry<T: Codable>: Codable { let at: Date; let value: T }
 
     private static var dir: URL {
@@ -193,7 +228,7 @@ enum CommunityCache {
         let safe = key.data(using: .utf8)!.base64EncodedString().replacingOccurrences(of: "/", with: "_").prefix(150)
         return dir.appendingPathComponent(String(safe) + ".json")
     }
-    static func get<T: Codable>(_ key: String, _ type: T.Type) -> T? {
+    static func get<T: Codable>(_ key: String, _ type: T.Type, maxAge: TimeInterval = CommunityCache.maxAge) -> T? {
         guard let d = try? Data(contentsOf: file(key)), let e = try? JSONDecoder().decode(Entry<T>.self, from: d),
               Date().timeIntervalSince(e.at) < maxAge else { return nil }
         return e.value
@@ -221,25 +256,34 @@ actor CommunityService {
     }()
 
     private var inflight: [String: Task<String, Error>] = [:]
+    /// Sites that recently refused a plain request: go straight to the browser instead of waiting to be refused again.
+    private var refused: [String: Date] = [:]
+    private func refuse(_ host: String) { refused[host] = .now }
 
     /// Page HTML, directly or (if the site blocks plain requests) through the hidden browser.
-    func html(_ url: URL, allowBrowser: Bool = true) async throws -> String {
+    func html(_ url: URL, allowBrowser: Bool = true, side: Bool = false) async throws -> String {
         let key = url.absoluteString
         if let t = inflight[key] { return try await t.value }
+        let host = url.host() ?? ""
+        let skip = allowBrowser && !Background.quiet && (refused[host].map { Date().timeIntervalSince($0) < 1800 } ?? false)
         let task = Task<String, Error> {
-            do {
+            if !skip { do {
                 let (data, resp) = try await session.data(from: url)
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 let body = String(decoding: data, as: UTF8.self)
                 if (200..<300).contains(code), !Self.isChallenge(body) { return body }
                 if code == 404 { throw CommunityError.notFound }
+                if code == 403 || code == 429 || code == 503 || Self.isChallenge(body) { refuse(host) }
             } catch let e as CommunityError {
                 throw e
             } catch {
                 // fall through to the browser
-            }
+            } }
             guard allowBrowser, !Background.quiet else { throw CommunityError.blocked }
-            return try await BrowserLoader.shared.html(url)
+            let loader = side || host.contains("parfumo") ? BrowserLoader.second : BrowserLoader.shared
+            do { return try await loader.html(url) } catch CommunityError.blocked where loader !== BrowserLoader.shared {
+                return try await BrowserLoader.shared.html(url)      // the one that can show a check to the person
+            }
         }
         inflight[key] = task
         defer { inflight[key] = nil }
@@ -293,7 +337,7 @@ actor CommunityService {
         for p in result { if let f = p.fragrantica { learn(fromFragranticaURL: f) } }
         for p in result where p.fragrantica != nil || p.parfumo != nil {
             let k = "links|" + Normal.key(p.name, p.house)
-            if CommunityCache.get(k, CommunityLinksFound.self) == nil {
+            if CommunityCache.get(k, CommunityLinksFound.self, maxAge: CommunityCache.addressAge) == nil {
                 CommunityCache.set(k, CommunityLinksFound(fragrantica: p.fragrantica, parfumo: p.parfumo))
             }
         }
@@ -497,7 +541,7 @@ actor CommunityService {
         if let c = CommunityCache.get(key, [WebPerfume].self), !c.isEmpty { return c }
         for slug in designerSlugs(for: house) {
             guard let u = URL(string: "https://www.fragrantica.com/designers/\(slug).html"),
-                  let page = try? await html(u) else { continue }
+                  let page = try? await html(u, side: true) else { continue }
             var seen = Set<String>()
             var list: [WebPerfume] = []
             var labels: [String: String] = [:]
@@ -555,69 +599,74 @@ actor CommunityService {
     private func parfumoFromRange(name: String, house: String) async -> String? {
         for page in 1...6 {
             guard let r = try? await range(house: house, page: page) else { return nil }
-            if let hit = r.perfumes.first(where: { Normal.match($0.name, house, want: name, house) >= 10 }) { return hit.parfumo }
+            if let hit = r.perfumes.first(where: { Normal.match($0.name, house, want: name, house) >= Normal.certain }) { return hit.parfumo }
             if r.perfumes.count < 20 { return nil }
         }
         return nil
     }
 
-    /// Finds the two site pages for a known perfume.
+    enum Site: Sendable { case fragrantica, parfumo }
+
+    /// Finds the two site pages for a known perfume, both at once.
     func links(name: String, house: String) async -> CommunityLinksFound {
+        async let f = link(.fragrantica, name: name, house: house)
+        async let p = link(.parfumo, name: name, house: house)
+        return await CommunityLinksFound(fragrantica: f, parfumo: p)
+    }
+
+    private func remember(_ site: Site, _ url: String, _ key: String) {
+        var l = CommunityCache.get(key, CommunityLinksFound.self, maxAge: CommunityCache.addressAge) ?? CommunityLinksFound()
+        if site == .fragrantica { l.fragrantica = url; learn(fromFragranticaURL: url) } else { l.parfumo = url }
+        CommunityCache.set(key, l)
+    }
+
+    /// Asks every quick source together and stops at the first certain match; slower ones are only tried if none is certain.
+    func link(_ site: Site, name: String, house: String) async -> String? {
         let key = "links|" + Normal.key(name, house)
-        if let c = CommunityCache.get(key, CommunityLinksFound.self), c.fragrantica != nil, c.parfumo != nil { return c }
-        var cached = CommunityCache.get(key, CommunityLinksFound.self) ?? CommunityLinksFound()
+        func pick(_ p: WebPerfume) -> String? { site == .fragrantica ? p.fragrantica : p.parfumo }
+        if let c = CommunityCache.get(key, CommunityLinksFound.self, maxAge: CommunityCache.addressAge),
+           let u = site == .fragrantica ? c.fragrantica : c.parfumo { return u }
+        let missKey = "nolink|\(site)|" + key
+        if CommunityCache.get(missKey, Bool.self, maxAge: 24 * 3600) != nil { return nil }
 
-        // 1. Brand pages: direct, complete, no search engine.
-        if cached.fragrantica == nil {
-            let index = await fragranticaIndex(house: house)
-            if let best = index.map({ ($0, Normal.match($0.name, house, want: name, house)) }).filter({ $0.1 >= 10 }).max(by: { $0.1 < $1.1 })?.0 {
-                cached.fragrantica = best.fragrantica
+        var best: (url: String, score: Int)?
+        func consider(_ list: [WebPerfume]) {
+            for p in list {
+                guard let u = pick(p) else { continue }
+                let s = Normal.match(p.name, p.house, want: name, house)
+                if s >= Normal.accept, s > (best?.score ?? 0) { best = (u, s) }
             }
         }
-        if cached.parfumo == nil {
-            if let p = await parfumoDirect(name: name, house: house) {
-                cached.parfumo = p
-            } else if let p = await parfumoFromRange(name: name, house: house) {
-                cached.parfumo = p
+        let filter = site == .fragrantica ? "site:fragrantica.com/perfume" : "site:parfumo.com/Perfumes"
+        await withTaskGroup(of: [WebPerfume].self) { g in
+            g.addTask { await self.engineLinks("https://html.duckduckgo.com/html/?q=", "\(name) \(house) \(filter)", suffix: "") }
+            g.addTask { await self.engineLinks("https://www.bing.com/search?setlang=en&count=20&q=", "\(name) \(house) \(filter)", suffix: "") }
+            g.addTask {
+                if site == .fragrantica { return await self.fragranticaIndex(house: house) }
+                guard let u = await self.parfumoDirect(name: name, house: house) else { return [] }
+                return [WebPerfume(name: name, house: house, parfumo: u)]
+            }
+            for await list in g {
+                consider(list)
+                if (best?.score ?? 0) >= Normal.certain { g.cancelAll(); break }
             }
         }
-        if cached.fragrantica != nil && cached.parfumo != nil {
-            CommunityCache.set(key, cached)
-            return cached
+        if best == nil {
+            consider(await fallbackEngines("\(name) \(house) \(filter)"))
+            if best == nil {
+                if site == .fragrantica { consider(await fragranticaSiteSearch("\(name) \(house)")) }
+                else if let u = await parfumoFromRange(name: name, house: house) { best = (u, Normal.certain) }
+            }
         }
-
-        // 2. Search engines for whatever is still missing.
-        var hits = await webSearch("\(name) \(house)")
-        if !hits.contains(where: { $0.fragrantica != nil && Normal.match($0.name, $0.house, want: name, house) >= 9 }) {
-            hits += await fallbackEngines("\(name) \(house) site:fragrantica.com/perfume")
-            hits += await fragranticaSiteSearch("\(name) \(house)")
-        }
-        if !hits.contains(where: { $0.parfumo != nil && Normal.match($0.name, $0.house, want: name, house) >= 9 }) {
-            hits += await fallbackEngines("\(name) \(house) site:parfumo.com/Perfumes")
-        }
-        func best(_ list: [WebPerfume]) -> WebPerfume? {
-            list.map { ($0, Normal.match($0.name, $0.house, want: name, house)) }
-                .filter { $0.1 >= 9 }
-                .max { $0.1 < $1.1 }?.0
-        }
-        var result = CommunityLinksFound(
-            fragrantica: cached.fragrantica ?? best(hits.filter { $0.fragrantica != nil })?.fragrantica,
-            parfumo: cached.parfumo ?? best(hits.filter { $0.parfumo != nil })?.parfumo
-        )
-        if let f = result.fragrantica { learn(fromFragranticaURL: f) }
-        // Parfumo addresses are predictable; try the direct one if search missed it.
-
-        let old = CommunityCache.get(key, CommunityLinksFound.self)
-        result.fragrantica = result.fragrantica ?? old?.fragrantica
-        result.parfumo = result.parfumo ?? old?.parfumo
-        if result.fragrantica != nil || result.parfumo != nil { CommunityCache.set(key, result) }
-        return result
+        guard !Task.isCancelled else { return best?.url }
+        if let best { remember(site, best.url, key) } else if !Background.quiet { CommunityCache.set(missKey, true) }
+        return best?.url
     }
 
     /// Saves a page the person picked by hand.
     func setLink(name: String, house: String, fragrantica: String? = nil, parfumo: String? = nil) {
         let key = "links|" + Normal.key(name, house)
-        var l = CommunityCache.get(key, CommunityLinksFound.self) ?? CommunityLinksFound()
+        var l = CommunityCache.get(key, CommunityLinksFound.self, maxAge: CommunityCache.addressAge) ?? CommunityLinksFound()
         if let fragrantica { l.fragrantica = fragrantica }
         if let parfumo { l.parfumo = parfumo }
         CommunityCache.set(key, l)
@@ -631,6 +680,10 @@ actor CommunityService {
     }
 
     // MARK: Page readers
+
+    /// Whatever was read before, however old, to show at once while a fresh copy loads.
+    nonisolated static func remembered(fragrantica url: String) -> FragranticaData? { CommunityCache.get("f|" + url, FragranticaData.self, maxAge: .infinity) }
+    nonisolated static func remembered(parfumo url: String) -> ParfumoData? { CommunityCache.get("p|" + url, ParfumoData.self, maxAge: .infinity) }
 
     func fragrantica(_ url: String) async throws -> FragranticaData {
         if let c = CommunityCache.get("f|" + url, FragranticaData.self), c.name != nil { return c }
@@ -856,86 +909,101 @@ enum Parse {
 
 @MainActor
 final class BrowserLoader: NSObject, ObservableObject, WKNavigationDelegate {
-    static let shared = BrowserLoader()
+    /// Fragrantica pages. The only one that may show a "are you human" check.
+    static let shared = BrowserLoader(asks: true)
+    /// Parfumo and brand lists, so they never hold up a Fragrantica page.
+    static let second = BrowserLoader(asks: false)
     @Published var verifying = false
     let webView: WKWebView
-    private var finish: CheckedContinuation<Void, Never>?
+    private let asks: Bool
     private var busy = false
+    private var committed = false
+    private var light: WKContentRuleList?
 
-    private override init() {
+    private init(asks: Bool) {
+        self.asks = asks
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
         webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
         super.init()
         webView.navigationDelegate = self
+        // Nobody looks at this page, so pictures, video and fonts aren't downloaded. A human check still gets everything it needs.
+        let rules = #"[{"trigger":{"url-filter":".*","resource-type":["image","media","font"]},"action":{"type":"block"}},{"trigger":{"url-filter":"challenges\\.cloudflare\\.com"},"action":{"type":"ignore-previous-rules"}}]"#
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "aurae-light", encodedContentRuleList: rules) { [weak self] list, _ in
+            guard let self, let list else { return }
+            self.light = list
+            self.webView.configuration.userContentController.add(list)
+        }
     }
 
-    /// Loads a page with scripts running and polls `js` until it returns a non-empty string.
-    func rendered(_ url: URL, js: String, seconds: Int = 14) async -> String? {
-        // An outdated request (you kept typing) gives up its place instead of holding the queue.
+    private func setLight(_ on: Bool) {
+        webView.configuration.userContentController.removeAllContentRuleLists()
+        if on, let light { webView.configuration.userContentController.add(light) }
+    }
+
+    /// Waits its turn. An outdated request (you kept typing) gives up its place instead of holding the queue.
+    private func enter() async -> Bool {
         while busy {
-            if Task.isCancelled { return nil }
-            try? await Task.sleep(for: .milliseconds(100))
+            if Task.isCancelled { return false }
+            try? await Task.sleep(for: .milliseconds(60))
         }
-        if Task.isCancelled { return nil }
+        if Task.isCancelled { return false }
         busy = true
-        defer { busy = false }
+        return true
+    }
+
+    private func open(_ url: URL) {
         webView.stopLoading()
+        committed = false
         webView.load(URLRequest(url: url))
-        for _ in 0..<(seconds * 3) {
-            try? await Task.sleep(for: .milliseconds(333))
+    }
+
+    /// Runs `js` on a page until it returns something. Stays on the page if it's already the one that's open.
+    func rendered(_ url: URL, js: String, seconds: Int = 14) async -> String? {
+        guard await enter() else { return nil }
+        defer { busy = false }
+        if !(committed && webView.url?.absoluteString == url.absoluteString) { open(url) }
+        let end = Date().addingTimeInterval(Double(seconds))
+        while Date() < end {
             if Task.isCancelled { webView.stopLoading(); return nil }
-            if let r = try? await webView.evaluateJavaScript(js) as? String, !r.isEmpty { return r }
+            if committed, let r = try? await webView.evaluateJavaScript(js) as? String, !r.isEmpty { return r }
+            try? await Task.sleep(for: .milliseconds(180))
         }
         return nil
     }
 
+    /// The page's text as soon as it has arrived, without waiting for adverts and widgets to finish.
     func html(_ url: URL) async throws -> String {
-        while busy { try await Task.sleep(for: .milliseconds(200)) }
-        busy = true
+        guard await enter() else { throw CancellationError() }
         defer { busy = false }
-        webView.load(URLRequest(url: url))
-        await withTaskGroup(of: Void.self) { g in
-            g.addTask { @MainActor in await withCheckedContinuation { self.finish = $0 } }
-            g.addTask { @MainActor in
-                try? await Task.sleep(for: .seconds(12))
-                self.resumeFinish()
-            }
-            await g.next()
-            self.resumeFinish()
-            g.cancelAll()
+        open(url)
+        let read = "document.readyState === 'loading' ? '' : document.documentElement.outerHTML"
+        let start = Date()
+        var checked = false
+        while Date().timeIntervalSince(start) < 16 {
+            try? await Task.sleep(for: .milliseconds(120))
+            guard committed, let h = try? await webView.evaluateJavaScript(read) as? String, h.count > 400 else { continue }
+            if !CommunityService.isChallenge(h) { return h }
+            checked = true
+            if Date().timeIntervalSince(start) > 6 { break }      // most checks clear by themselves before this
         }
-        for i in 0..<16 {
-            let h = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
-            if !h.isEmpty && !CommunityService.isChallenge(h) { return h }
-            if i == 3 { verifying = true }
-            if i > 3 && !verifying { break }
-            try await Task.sleep(for: .seconds(1))
-        }
+        guard checked else { throw CommunityError.timeout }
+        guard asks else { throw CommunityError.blocked }
         // Give the person up to a minute to pass the check in the sheet.
-        for _ in 0..<60 where verifying {
-            try await Task.sleep(for: .seconds(1))
-            let h = (try? await webView.evaluateJavaScript("document.documentElement.outerHTML") as? String) ?? ""
-            if !h.isEmpty && !CommunityService.isChallenge(h) { verifying = false; return h }
+        setLight(false)
+        webView.reload()
+        verifying = true
+        defer { verifying = false; setLight(true) }
+        for _ in 0..<120 where verifying {
+            try? await Task.sleep(for: .milliseconds(500))
+            if let h = try? await webView.evaluateJavaScript(read) as? String, h.count > 400, !CommunityService.isChallenge(h) { return h }
         }
-        verifying = false
         throw CommunityError.blocked
     }
 
-    private func resumeFinish() {
-        finish?.resume()
-        finish = nil
-    }
-
-    nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        Task { @MainActor in self.resumeFinish() }
-    }
-    nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        Task { @MainActor in self.resumeFinish() }
-    }
-    nonisolated func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        Task { @MainActor in self.resumeFinish() }
+    nonisolated func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        MainActor.assumeIsolated { self.committed = true }
     }
 }
 
@@ -953,6 +1021,8 @@ struct BrowserHost: UIViewRepresentable {
         if !BrowserLoader.shared.verifying { attach(to: uiView) }
     }
     private func attach(to v: UIView) {
+        let other = BrowserLoader.second.webView
+        if other.superview !== v { other.removeFromSuperview(); v.addSubview(other) }
         let wv = BrowserLoader.shared.webView
         guard wv.superview !== v else { return }
         wv.removeFromSuperview()

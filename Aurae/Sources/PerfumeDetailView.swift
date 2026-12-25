@@ -3,8 +3,7 @@ import SwiftUI
 struct PerfumeDetailView: View {
     let perfumeId: String
     @Environment(UserStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
-    @State private var scrollY: CGFloat = 0
+    @State private var solid = false
     @State private var community = CommunityModel()
     private let catalog = Catalog.shared
 
@@ -26,14 +25,14 @@ struct PerfumeDetailView: View {
                 ratingCard(p).padding(.horizontal, 20).appearIn(0.14)
                 TasteMatchCard(id: p.id).padding(.horizontal, 20).appearIn(0.16)
 
-                section("Main accords") { AccordBars(accords: p.accords) }
+                ScentProfile(accords: p.accords.map { Weighted(name: $0.name.lowercased(), strength: Double($0.strength)) },
+                             top: names(p.top), heart: names(p.heart), base: names(p.base))
                 section("About") {
                     Text(p.summary)
                         .font(.system(size: 16, design: .default))
                         .foregroundStyle(Theme.cream.opacity(0.9))
                         .lineSpacing(4)
                 }
-                section("Fragrance notes") { NotePyramid(perfume: p) }
 
                 if !p.perfumerIds.isEmpty {
                     section("Perfumer") {
@@ -66,12 +65,16 @@ struct PerfumeDetailView: View {
                 TabBarSpacer()
             }
         }
-        .onScrollGeometryChangeCompat { scrollY = $0 }
+        .onScrollGeometryChangeCompat { let v = $0 > 300; if v != solid { solid = v } }
         .scrollIndicators(.hidden)
         .background(AmbientBackground(colors: colors, live: true))
         .navigationBarBackButtonHidden()
         .toolbar(.hidden, for: .navigationBar)
-        .overlay(alignment: .top) { topBar(p) }
+        .overlay(alignment: .top) {
+            PerfumeBar(title: p.name, id: p.id,
+                       card: ShareCardView(name: p.name, house: catalog.brandName(p), liquid: Theme.gradient(for: p),
+                                           accords: p.accords.map(\.name), rating: store.entry(p.id).rating), solid: solid)
+        }
         .onAppear { store.viewed(p.id) }
     }
 
@@ -96,35 +99,7 @@ struct PerfumeDetailView: View {
         .padding(.top, 38)
     }
 
-    private func topBar(_ p: Perfume) -> some View {
-        let solid = scrollY > 300
-        return HStack {
-            Button { dismiss() } label: { GlassIcon(symbol: "chevron.left") }
-            Spacer()
-            Text(p.name)
-                .font(Theme.display(17))
-                .foregroundStyle(Theme.cream)
-                .opacity(solid ? 1 : 0)
-                .offset(y: solid ? 0 : 8)
-            Spacer()
-            Button {
-                withAnimation(Theme.bouncy) { store.toggleCompare(p.id) }
-            } label: {
-                GlassIcon(symbol: store.compare.contains(p.id) ? "square.split.2x1.fill" : "square.split.2x1")
-            }
-            ShareCardButton(card: ShareCardView(name: p.name, house: catalog.brandName(p), liquid: Theme.gradient(for: p),
-                                                accords: p.accords.map(\.name), rating: store.entry(p.id).rating))
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background {
-            Rectangle().fill(.ultraThinMaterial)
-                .mask(LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom))
-                .ignoresSafeArea()
-                .opacity(solid ? 1 : 0)
-        }
-        .animation(Theme.spring, value: solid)
-    }
+    private func names(_ ids: [String]) -> [String] { ids.compactMap { catalog.note($0)?.name } }
 
     // MARK: Blocks
 
@@ -140,21 +115,13 @@ struct PerfumeDetailView: View {
             }
             Text(p.name).font(Theme.display(38)).foregroundStyle(Theme.cream)
             FlowLayout(spacing: 6) {
-                Pill(text: p.gender, symbol: genderSymbol(p.gender), color: Theme.cream)
+                Pill(text: p.gender, symbol: Theme.symbol(forGender: p.gender), color: Theme.cream)
                 Pill(text: p.concentration, symbol: "drop.fill", color: Theme.cream)
                 Pill(text: String(p.year), symbol: "calendar", color: Theme.cream)
                 if let fam = p.accords.first?.name {
                     Pill(text: fam, color: Theme.color(forAccord: fam))
                 }
             }
-        }
-    }
-
-    private func genderSymbol(_ g: String) -> String {
-        switch g {
-        case "Feminine": "figure.dress.line.vertical.figure"
-        case "Masculine": "figure.stand"
-        default: "figure.2"
         }
     }
 

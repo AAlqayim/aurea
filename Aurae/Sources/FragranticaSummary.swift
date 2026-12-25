@@ -76,6 +76,18 @@ final class CommunityModel {
         return []
     }
 
+    var accords: [Weighted] {
+        if case .ready(let f) = fragrantica, !f.accords.isEmpty { return f.accords }
+        if case .ready(let p) = parfumo { return p.accords.enumerated().map { Weighted(name: $1, strength: max(30, 100 - Double($0) * 14)) } }
+        return []
+    }
+    var audience: String? { if case .ready(let f) = fragrantica { return f.audience }; return nil }
+    /// Something that could still add accords or notes is on its way.
+    var reading: Bool {
+        func busy<T>(_ s: State<T>) -> Bool { switch s { case .idle, .loading: true; default: false } }
+        return busy(fragrantica) || busy(parfumo)
+    }
+
     private var started = false
     /// Called whenever another source has been read.
     var onUpdate: (() -> Void)?
@@ -86,17 +98,23 @@ final class CommunityModel {
         if palette == nil { palette = PaletteStore.get(name, house) }
         fragrantica = .loading
         parfumo = .loading
-        var l = known ?? CommunityLinksFound()
-        if l.fragrantica == nil || l.parfumo == nil {
-            let found = await CommunityService.shared.links(name: name, house: house)
-            l.fragrantica = l.fragrantica ?? found.fragrantica
-            l.parfumo = l.parfumo ?? found.parfumo
+        links = known ?? CommunityLinksFound()
+        // Each site is found and read on its own, so the quicker one shows without waiting for the other.
+        async let f: Void = openSite(.fragrantica, known?.fragrantica, name, house)
+        async let p: Void = openSite(.parfumo, known?.parfumo, name, house)
+        _ = await (f, p)
+    }
+
+    private func openSite(_ site: CommunityService.Site, _ known: String?, _ name: String, _ house: String) async {
+        var url = known
+        if url == nil { url = await CommunityService.shared.link(site, name: name, house: house) }
+        withAnimation(Theme.spring) {
+            if site == .fragrantica { links?.fragrantica = url } else { links?.parfumo = url }
         }
-        withAnimation(Theme.spring) { links = l }
-        async let f: Void = loadFragrantica(l.fragrantica)
-        async let p: Void = loadParfumo(l.parfumo)
-        async let ph: Void = loadPhoto(name: name, house: house)
-        _ = await (f, p, ph)
+        guard site == .fragrantica else { return await loadParfumo(url) }
+        async let page: Void = loadFragrantica(url)
+        async let photo: Void = loadPhoto(name: name, house: house)
+        _ = await (page, photo)
     }
 
     func useLink(_ url: String, site: LinkPicker.Site, name: String, house: String) async {
@@ -120,6 +138,7 @@ final class CommunityModel {
 
     private func loadFragrantica(_ url: String?) async {
         guard let url else { withAnimation(Theme.spring) { fragrantica = .missing }; return }
+        if let old = CommunityService.remembered(fragrantica: url) { fragrantica = .ready(old); onUpdate?() }
         do {
             let d = try await withTimeout(30) { try await CommunityService.shared.fragrantica(url) }
             withAnimation(Theme.spring) { fragrantica = .ready(d) }
@@ -132,17 +151,20 @@ final class CommunityModel {
                 onUpdate?()
             }
         } catch {
+            if case .ready = fragrantica { return }      // an older copy is better than an error
             withAnimation(Theme.spring) { fragrantica = .failed(error.localizedDescription) }
         }
     }
 
     private func loadParfumo(_ url: String?) async {
         guard let url else { withAnimation(Theme.spring) { parfumo = .missing }; return }
+        if let old = CommunityService.remembered(parfumo: url) { parfumo = .ready(old); onUpdate?() }
         do {
             let d = try await withTimeout(40) { try await CommunityService.shared.parfumo(url) }
             withAnimation(Theme.spring) { parfumo = .ready(d) }
             onUpdate?()
         } catch {
+            if case .ready = parfumo { return }
             withAnimation(Theme.spring) { parfumo = .failed(error.localizedDescription) }
         }
     }
@@ -386,13 +408,6 @@ private struct FragranticaFigures: View {
                 }
                 Meter(fraction: shown ? r / 5 : 0)
             }
-            if !data.accords.isEmpty {
-                VStack(alignment: .leading, spacing: 7) {
-                    ForEach(Array(data.accords.prefix(6).enumerated()), id: \.offset) { i, a in
-                        AccordLine(name: a.name, fraction: shown ? a.strength / 100 : 0, delay: Double(i) * 0.05)
-                    }
-                }
-            }
         }
         .onAppear { withAnimation(.smooth(duration: 0.9)) { shown = true } }
     }
@@ -502,10 +517,9 @@ struct RealBottle: View {
             Button { viewer = true } label: {
                 ZStack(alignment: .bottomTrailing) {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(RadialGradient(colors: [Color(white: 0.985), Color(white: 0.9)], center: .center, startRadius: 10, endRadius: 260))
+                        .fill(Color.white)
                     image.resizable().scaledToFit()
                         .padding(.vertical, 18)
-                        .shadow(color: .black.opacity(0.18), radius: 12, y: 10)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.system(size: 11, weight: .medium))
@@ -604,6 +618,7 @@ struct WebPerfumeView: View {
     let perfume: WebPerfume
     @Environment(UserStore.self) private var store
     @State private var model = CommunityModel()
+    @State private var solid = false
 
     private var displayName: String { model.properName ?? Normal.title(perfume.name) }
 
@@ -612,6 +627,10 @@ struct WebPerfumeView: View {
         let names = model.accordNames.isEmpty ? (FactsStore.shared.facts(perfume.asRemote.id)?.accords.map(\.name) ?? []) : model.accordNames
         return names.isEmpty ? liquid : names.prefix(3).map { Theme.color(forAccord: $0.capitalized) }
     }
+
+    private var saved: ScentFacts? { FactsStore.shared.facts(perfume.asRemote.id) }
+    private var accords: [Weighted] { model.accords.isEmpty ? saved?.accords ?? [] : model.accords }
+    private var notes: (top: [String], heart: [String], base: [String]) { model.notes ?? (saved?.top ?? [], saved?.heart ?? [], saved?.base ?? []) }
 
     private var liquid: [Color] {
         if let p = model.palette { return p.liquid }
@@ -624,7 +643,7 @@ struct WebPerfumeView: View {
             VStack(alignment: .leading, spacing: 32) {
                 HeroBottle(name: displayName, house: perfume.house, liquid: liquid, cap: model.palette?.cap, photoURL: model.photo)
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 8)
+                    .padding(.top, 58)
                     .animation(.smooth(duration: 0.8), value: model.palette)
 
                 VStack(alignment: .leading, spacing: 14) {
@@ -638,8 +657,10 @@ struct WebPerfumeView: View {
                     Text(displayName).font(Theme.display(38)).foregroundStyle(Theme.cream)
                         .contentTransition(.opacity)
                         .animation(.smooth, value: displayName)
-                    if let y = model.year {
-                        Text(String(y)).font(Theme.label(14)).foregroundStyle(Theme.muted).transition(.opacity)
+                    FlowLayout(spacing: 6) {
+                        if let g = model.audience { Pill(text: g, symbol: Theme.symbol(forGender: g), color: Theme.cream) }
+                        if let y = model.year { Pill(text: String(y), symbol: "calendar", color: Theme.cream) }
+                        if let a = accords.first { Pill(text: a.name.capitalized, color: Theme.color(forAccord: a.name.capitalized)) }
                     }
                     ShelfButtons(perfumeId: perfume.asRemote.id)
                     LikeRating(perfumeId: perfume.asRemote.id)
@@ -647,14 +668,7 @@ struct WebPerfumeView: View {
                 }
                 .padding(.horizontal, 20)
 
-                if let n = model.notes {
-                    VStack(alignment: .leading, spacing: 16) {
-                        SectionTitle("Notes")
-                        LivePyramid(pyramid: ScentoPerfume.Pyramid(top: n.top, heart: n.heart, base: n.base), signature: [])
-                    }
-                    .padding(.horizontal, 20)
-                    .transition(.opacity)
-                }
+                ScentProfile(accords: accords, top: notes.top, heart: notes.heart, base: notes.base, loading: model.reading)
 
                 CommunityPanel(name: perfume.name, house: perfume.house, model: model)
                 FindSimilarButton(name: perfume.name, house: perfume.house)
@@ -663,13 +677,13 @@ struct WebPerfumeView: View {
         }
         .scrollIndicators(.hidden)
         .background(AmbientBackground(colors: aura, live: true))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                CompareButton(id: perfume.asRemote.id).environment(\.bareIcons, true)
-                ShareCardButton(card: ShareCardView(name: displayName, house: perfume.house, liquid: liquid,
-                                                    accords: model.accordNames, rating: store.entry(perfume.asRemote.id).rating)).environment(\.bareIcons, true)
-            }
+        .onScrollGeometryChangeCompat { let v = $0 > 300; if v != solid { solid = v } }
+        .navigationBarBackButtonHidden()
+        .toolbar(.hidden, for: .navigationBar)
+        .overlay(alignment: .top) {
+            PerfumeBar(title: displayName, id: perfume.asRemote.id,
+                       card: ShareCardView(name: displayName, house: perfume.house, liquid: liquid,
+                                           accords: model.accordNames, rating: store.entry(perfume.asRemote.id).rating), solid: solid)
         }
         .task {
             let id = perfume.asRemote.id

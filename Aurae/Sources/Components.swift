@@ -108,7 +108,7 @@ struct NoteChip: View {
     var body: some View {
         NavigationLink(value: Route.note(note.id)) {
             HStack(spacing: 8) {
-                AuraOrb(color: Theme.color(forFamily: note.family)).frame(width: large ? 38 : 24, height: large ? 38 : 24)
+                ScentObject(art: Sculpture.note(note.name), color: Theme.color(forFamily: note.family), size: large ? 44 : 30)
                 Text(note.name)
                     .font(Theme.label(large ? 15 : 13, .medium))
                     .foregroundStyle(Theme.cream)
@@ -119,47 +119,6 @@ struct NoteChip: View {
             .background(Theme.surfaceHigh, in: Capsule())
         }
         .buttonStyle(PressableStyle())
-    }
-}
-
-/// Top / heart / base pyramid that reveals tier by tier.
-struct NotePyramid: View {
-    let perfume: Perfume
-    @State private var revealed = 0
-
-    var body: some View {
-        let tiers: [(String, String, [String])] = [
-            ("Top notes", "First impression · minutes", perfume.top),
-            ("Heart notes", "The character · hours", perfume.heart),
-            ("Base notes", "The trail · all day", perfume.base),
-        ]
-        VStack(alignment: .leading, spacing: 18) {
-            ForEach(Array(tiers.enumerated()), id: \.offset) { index, tier in
-                if !tier.2.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 10) {
-                            PyramidGlyph(level: index)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(tier.0).font(Theme.label(15, .semibold)).foregroundStyle(Theme.cream)
-                                Text(tier.1).font(Theme.label(12)).foregroundStyle(Theme.muted)
-                            }
-                        }
-                        FlowLayout(spacing: 8) {
-                            ForEach(tier.2, id: \.self) { id in
-                                if let n = Catalog.shared.note(id) { NoteChip(note: n) }
-                            }
-                        }
-                    }
-                    .opacity(revealed > index ? 1 : 0)
-                    .offset(x: revealed > index ? 0 : -24)
-                }
-            }
-        }
-        .onAppear {
-            for i in 0..<3 {
-                withAnimation(Theme.spring.delay(0.15 + Double(i) * 0.18)) { revealed = max(revealed, i + 1) }
-            }
-        }
     }
 }
 
