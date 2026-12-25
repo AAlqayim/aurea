@@ -160,10 +160,15 @@ enum Recognise {
         return (s, left.isEmpty && (houseSeen || n.count >= 2))
     }
 
+    /// Houses that shops usually copy, to choose between perfumes that share a name.
+    private static let copied: Set<String> = ["dior", "chanel", "vuitton", "gaultier", "creed", "xerjoff", "kilian", "ford", "kurkdjian", "marly", "initio", "armani", "versace", "gucci", "hermes", "laurent", "rabanne", "givenchy", "valentino", "prada", "burberry", "guerlain", "lancome", "mancera", "montale", "nishane", "amouage", "byredo", "labo", "margiela", "roja", "tiziana", "bvlgari", "cartier", "boss", "azzaro", "mugler", "viktor", "narciso", "carolina", "dolce", "malle", "penhaligon", "memo", "parma", "kayali", "bdk", "sospiro", "malone"]
+    private static func famous(_ house: String) -> Bool { !copied.isDisjoint(with: words(house)) }
+
     /// Perfumes that fit any of the texts, best first. The first text is the cleanest: a perfume that accounts for all of it ends the search.
     @MainActor
-    static func perfumes(from texts: [String], queries: [String], strict: Bool, loose: Bool, exactly: [String]? = nil) async -> [SearchHit] {
+    static func perfumes(from texts: [String], queries: [String], strict: Bool, loose: Bool, exactly: [String]? = nil, sure: Int = 0) async -> [SearchHit] {
         var found: [String: (hit: SearchHit, score: Int)] = [:]
+        var order: [String: Int] = [:]      // search engines list the best known first, which settles ties
         var exact = false
         func consider(_ hit: SearchHit) {
             if (exactly ?? Array(texts.prefix(1))).contains(where: { score(hit.name, hit.house, in: $0, strict: true, loose: loose)?.exact == true }) { exact = true }
@@ -174,13 +179,14 @@ enum Recognise {
             if let k = found.first(where: { Normal.match($0.value.hit.name, $0.value.hit.house, want: hit.name, hit.house) >= Normal.certain })?.key {
                 if found[k]!.hit.local == nil, hit.local != nil { found[k] = nil } else { found[k]!.score = max(found[k]!.score, total); return }
             }
-            found[hit.id] = (hit, total)
+            found[hit.id] = (hit, total + (loose && famous(hit.house) ? 2 : 0))
+            order[hit.id] = order[hit.id] ?? order.count
         }
         for p in Catalog.shared.perfumes {
             let house = Catalog.shared.brandName(p)
             consider(SearchHit(id: Normal.key(p.name, house), name: p.name, house: house, local: p))
         }
-        for q in queries.prefix(5) where q.count >= 3 && !exact {
+        for (i, q) in queries.prefix(5).enumerated() where q.count >= 3 && !exact {
             var done = false
             func add(_ list: [WebPerfume]) { for w in list { consider(SearchHit(id: w.id, name: w.name, house: w.house, web: w)) } }
             let web = Task { @MainActor in
@@ -203,9 +209,10 @@ enum Recognise {
             // A misspelled name finds nothing by exact words; the site's own search forgives spelling.
             if loose, !exact, (found.values.map(\.score).max() ?? 0) < 17 { add(await CommunityService.shared.fragranticaSiteSearch(q)) }
             if Task.isCancelled { return [] }
-            if (found.values.map(\.score).max() ?? 0) >= 17 { break }
+            // A line that is surely the name needs no second opinion from the shop's own wording.
+            if (found.values.map(\.score).max() ?? 0) >= (i < sure ? 5 : 17) { break }
         }
-        return found.values.filter { $0.score >= 5 }.sorted { ($0.score, $1.hit.name) > ($1.score, $0.hit.name) }.prefix(8).map(\.hit)
+        return found.values.filter { $0.score >= 5 }.sorted { ($0.score, order[$1.hit.id] ?? 0) > ($1.score, order[$0.hit.id] ?? 0) }.prefix(8).map(\.hit)
     }
 
     /// The name as printed, when it is close to the perfume's name but not the same.
@@ -236,7 +243,6 @@ enum Recognise {
     /// Barcodes you have already matched open at once, without the internet. Copies can share one barcode, so each keeps a few.
     static func remembered(_ code: String) -> [WebPerfume] { memory()[code] ?? [] }
     static func remember(_ code: String, _ hit: SearchHit) {
-        guard !Demo.isOn else { return }
         var m = memory()
         let w = hit.web ?? WebPerfume(name: hit.name, house: hit.house)
         m[code] = Array(([w] + (m[code] ?? []).filter { $0.id != w.id }).prefix(6))
@@ -293,6 +299,9 @@ enum Recognise {
         let o = CGImagePropertyOrientation(image.imageOrientation)
         return await Task.detached(priority: .userInitiated) {
             let bars = VNDetectBarcodesRequest(), text = VNRecognizeTextRequest()
+            #if targetEnvironment(simulator)
+            bars.revision = VNDetectBarcodesRequestRevision1      // the newer readers need a real phone
+            #endif
             bars.symbologies = [.ean13, .ean8, .upce, .code128, .code39, .itf14, .i2of5]
             text.recognitionLevel = .accurate
             text.usesLanguageCorrection = false
@@ -316,13 +325,19 @@ enum Recognise {
         }
         // Arabic lettering read as Latin letters, batch numbers and the like would only confuse the search.
         let lines = all.filter { l in l.unicodeScalars.filter { $0.properties.isAlphabetic }.count * 2 >= l.count }
-        let useful = lines.map { typed(telling($0).filter { w in w.allSatisfy(\.isASCII) && !(w.contains(where: \.isNumber) && w.contains(where: \.isLetter) && w.count > 4) }) }
+        var useful = lines.map { typed(telling($0).filter { w in w.allSatisfy(\.isASCII) && !(w.contains(where: \.isNumber) && w.contains(where: \.isLetter) && w.count > 4) }) }
             .filter { $0.count >= 2 }
         guard !useful.isEmpty else { return [] }
         // A shop's own label prints its name big and the perfume's small, so a line that reads like a full name goes first.
+        // "Imagination Men" is a name too: shops add who it's for to the perfume, never to their own name.
         func words3(_ l: String) -> Int { l.split(separator: " ").count }
-        let named = useful.filter { words3($0) >= 3 || (words3($0) == 2 && $0.split(separator: " ").contains { Normal.flankers.contains(String($0)) }) }
-            .sorted { min(words3($0), 5) > min(words3($1), 5) }
+        let genders: Set<String> = ["men", "women", "man", "woman", "unisex", "ladies", "gents"]
+        let meant = Set(lines.filter { l in words(l).last.map(genders.contains) == true }.map { typed(telling($0)) })
+        let shopWords: Set<String> = ["collection", "collections", "perfumes", "perfumery", "ethanol", "trading", "essential"]
+        let isShop = lines.contains { !shopWords.isDisjoint(with: words($0)) }
+        if isShop, useful.count > 1, let i = useful.firstIndex(where: { words3($0) < 3 && !meant.contains($0) && !famous($0) }) { useful.append(useful.remove(at: i)) }
+        let named = useful.filter { meant.contains($0) || words3($0) >= 3 || (words3($0) == 2 && $0.split(separator: " ").contains { Normal.flankers.contains(String($0)) }) }
+            .sorted { (meant.contains($0) ? 9 : min(words3($0), 5)) > (meant.contains($1) ? 9 : min(words3($1), 5)) }
         let short = useful.filter { !named.contains($0) }
         var queries = Array(named.prefix(2))
         if short.count > 1 { queries.append(short[0] + " " + short[1]) }
@@ -333,7 +348,7 @@ enum Recognise {
         // One line can settle it only if no other line adds a word like "Intense".
         let settling = named.filter { l in loud.isSubset(of: Set(l.split(separator: " ").map(String.init))) } + [useful.prefix(4).joined(separator: " ")]
         var seen = Set<String>()
-        return await perfumes(from: settling + [whole], queries: queries.filter { seen.insert($0).inserted }, strict: false, loose: true, exactly: settling)
+        return await perfumes(from: settling + [whole], queries: queries.filter { seen.insert($0).inserted }, strict: false, loose: true, exactly: settling, sure: min(2, named.count))
     }
 
     /// True when the label never names the perfume's house: a shop's own bottling, not the brand's.
@@ -803,7 +818,8 @@ struct ScanView: View {
         func rowsLabel(_ rows: [(String, CGFloat)]) -> UIImage { drawn(rows) }
         for (i, image) in [shop, rowsLabel([("SAUVAGE", 130), ("Dior", 90), ("ELIXIR", 70), ("60 ml 2.0 fl.oz.", 34)]), rowsLabel([("SUAVAGE", 130), ("Dior", 90), ("Eau de Parfum", 40)]),
                            rowsLabel([("CLUB DE NUIT", 100), ("INTENSE MAN", 80), ("ARMAF", 70)]), rowsLabel([("AL HAYAT PERFUMES", 90), ("BACCARAT ROUGE 540 WOMEN", 44), ("30 ML", 30)]),
-                           rowsLabel([("GOLDEN", 90), ("COLLECTIONS", 60), ("IMAGINATION MEN", 44), ("ETHANOL", 30)])].enumerated() {
+                           rowsLabel([("GOLDEN", 90), ("COLLECTIONS", 60), ("IMAGINATION MEN", 44), ("ETHANOL", 30)]),
+                           rowsLabel([("GOLDEN", 90), ("COLLECTIONS", 60), ("ERBA PURA UNISEX", 44), ("ETHANOL", 30)]), rowsLabel([("GOLDEN", 90), ("PERFUME", 60), ("BLACK OPIUM WOMEN", 44)]), rowsLabel([("GOLDEN", 90), ("COLLECTIONS", 60), ("SAUVAGE MEN", 44)])].enumerated() {
             let s = await Recognise.read(image)
             let t = Date(), r = await Recognise.perfumes(label: s.lines, store: store)
             Demo.log("label \(i) codes \(s.codes) \(s.lines) -> \(r.prefix(4).map { $0.name + " / " + $0.house }) in \(Int(Date().timeIntervalSince(t)))s odd \(r.first.flatMap { Recognise.oddSpelling(of: $0, in: s.lines) } ?? "-") shop \(r.first.map { Recognise.houseMissing($0, in: s.lines) } ?? false)")
@@ -818,6 +834,10 @@ struct ScanView: View {
         model.use(shop, store: store)
         while case .working = model.phase { try? await Task.sleep(for: .milliseconds(200)) }
         Demo.log("shop label -> \(model.hits.prefix(4).map { $0.name + " / " + $0.house }) note \(model.note ?? "-") waiting code \(model.unknownCode ?? "-")")
+        if let h = model.hits.first, let c = model.unknownCode {
+            model.confirm(h)
+            Demo.log("shop barcode \(c) next time -> \(await Recognise.perfumes(barcode: c, store: store).map { $0.name + " / " + $0.house })")
+        }
     }
 }
 
