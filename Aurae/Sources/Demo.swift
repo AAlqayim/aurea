@@ -51,7 +51,7 @@ enum Demo {
 
     @MainActor static var route: Route? {
         switch screen {
-        case "note": Catalog.shared.notes.first { $0.name == "Vanilla" }.map { .note($0.id) }
+        case "note": Catalog.shared.notes.first { $0.name == "Blackcurrant" }.map { .note($0.id) }
         case "layering": .layering
         case "compare": .compare
         case "top": .top

@@ -427,31 +427,7 @@ struct LiveBottle: View {
 struct LiveRow: View {
     let item: ScentoRef
     var subtitle: String? = nil
-    var body: some View {
-        NavigationLink(value: Route.live(item.asRemote)) {
-            HStack(spacing: 14) {
-                let c = Theme.color(forScentoFamily: item.family ?? "")
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(c.opacity(0.25))
-                    Image(systemName: "drop.fill").font(.system(size: 22)).foregroundStyle(c.gradient)
-                }
-                .frame(width: 52, height: 52)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.name).font(Theme.display(17)).foregroundStyle(Theme.cream).lineLimit(1)
-                    Text([item.house, item.family].compactMap { $0 }.joined(separator: " · "))
-                        .font(Theme.label(13)).foregroundStyle(Theme.muted).lineLimit(1)
-                    if let subtitle {
-                        Text(subtitle).font(Theme.label(11)).foregroundStyle(Theme.gold).lineLimit(2)
-                    }
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.muted)
-            }
-            .padding(10)
-            .card(18)
-        }
-        .buttonStyle(PressableStyle(scale: 0.98))
-    }
+    var body: some View { BottleRow(ref: item.asRemote, route: .live(item.asRemote), note: subtitle) }
 }
 
 struct LiveCard: View {
@@ -743,12 +719,8 @@ struct LiveNoteView: View {
 /// Live material info plus every perfume in Scento that uses the note. Used on note pages.
 struct LiveNoteSection: View {
     let name: String
+    var own: [Perfume] = []
     @State private var material: Folio<ScentoMaterial>?
-    @State private var matches: [ScentoRef] = []
-    @State private var total = 0
-    @State private var next: String?
-    @State private var loading = true
-    @State private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -775,55 +747,12 @@ struct LiveNoteSection: View {
                 .appearIn()
             }
 
-            if !matches.isEmpty {
-                SectionHeader(title: "All perfumes with \(name)", subtitle: "\(total) in the live database")
-                VStack(spacing: 10) {
-                    ForEach(matches) { item in
-                        LiveRow(item: item, subtitle: item.tier_hits?.values.first.map { "\($0.capitalized) note" })
-                    }
-                    if next != nil {
-                        Button("Load more") { Task { await loadMore() } }
-                            .font(Theme.label(14, .semibold)).foregroundStyle(Theme.gold)
-                            .padding(.vertical, 10)
-                    }
-                }
-                .padding(.horizontal, 20)
-                ScentoCredit(link: material?.scento_page)
-            } else if loading {
-                LoadingView()
-            } else if let error {
-                ErrorCard(message: error) { Task { await load() } }
-            }
+            NotePerfumes(name: name, own: own)
         }
         .task { await load() }
     }
 
-    private func load() async {
-        loading = true
-        error = nil
-        material = try? await ScentoAPI.shared.material(name)
-        do {
-            let m = try await ScentoAPI.shared.match(materials: [name])
-            withAnimation(Theme.spring) {
-                matches = m.detail.perfumes ?? []
-                total = m.detail.total ?? matches.count
-                next = m.continuation
-            }
-        } catch let e {
-            error = e.localizedDescription
-        }
-        loading = false
-    }
-
-    private func loadMore() async {
-        guard let token = next else { return }
-        if let m = try? await ScentoAPI.shared.match(materials: [name], continuation: token) {
-            withAnimation(Theme.spring) {
-                matches += m.detail.perfumes ?? []
-                next = m.continuation
-            }
-        }
-    }
+    private func load() async { material = try? await ScentoAPI.shared.material(name) }
 }
 
 // MARK: - Families strip for Discover

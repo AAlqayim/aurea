@@ -135,43 +135,13 @@ struct NoteDetailView: View {
                     .padding(.horizontal, 20)
                     .appearIn()
 
-                    tierStats(note, list: list).padding(.horizontal, 20).appearIn(0.08)
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        SectionHeader(title: "Curated picks with \(note.name)")
-                        VStack(spacing: 10) {
-                            ForEach(list) { PerfumeRow(perfume: $0) }
-                        }
-                        .padding(.horizontal, 20)
-                    }
-                    LiveNoteSection(name: note.name)
+                    LiveNoteSection(name: note.name, own: list)
                     TabBarSpacer()
                 }
             }
             .background(AmbientBackground(colors: [c, c.opacity(0.6), Theme.surfaceHigh], live: true))
             .navigationBarTitleDisplayMode(.inline)
         }
-    }
-
-    private func tierStats(_ note: Note, list: [Perfume]) -> some View {
-        let top = list.filter { $0.top.contains(note.id) }.count
-        let heart = list.filter { $0.heart.contains(note.id) }.count
-        let base = list.filter { $0.base.contains(note.id) }.count
-        return HStack(spacing: 10) {
-            stat("Top", top)
-            stat("Heart", heart)
-            stat("Base", base)
-        }
-    }
-
-    private func stat(_ title: String, _ value: Int) -> some View {
-        VStack(spacing: 4) {
-            Text("\(value)").font(Theme.display(26)).foregroundStyle(Theme.cream)
-            Text(title).font(Theme.label(12)).foregroundStyle(Theme.muted)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 14)
-        .card(18)
     }
 }
 
