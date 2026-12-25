@@ -11,10 +11,10 @@ enum Recognise {
     /// Words shops and boxes add that aren't part of a perfume's name.
     private static let noise: Set<String> = [
         "ml", "oz", "fl", "floz", "g", "spray", "vapo", "vaporisateur", "natural", "naturel", "eau", "de", "parfum", "toilette", "cologne", "edp", "edt", "edc", "extrait",
-        "perfume", "perfumes", "parfums", "fragrance", "fragrances", "for", "men", "women", "man", "woman", "mens", "womens", "unisex", "him", "her", "male", "female", "ladies", "pour",
+        "perfume", "perfumes", "parfums", "fragrance", "fragrances", "for", "men", "women", "man", "woman", "mens", "womens", "unisex", "him", "her", "ladies", "pour",
         "by", "the", "of", "and", "a", "an", "with", "in", "at", "from", "new", "tester", "original", "genuine", "authentic", "sealed", "box", "boxed", "bottle", "gift", "set", "size", "brand",
         "buy", "online", "shop", "store", "price", "best", "sale", "offer", "cheap", "free", "shipping", "delivery", "ean", "upc", "gtin", "barcode", "code", "sku", "lookup", "search",
-        "amazon", "ebay", "christian", "cologne", "com", "www", "uk", "usa", "uae", "eu", "ae", "de", "fr", "it", "paris", "london", "made", "france", "italy", "3", "4", "100ml", "50ml", "vol", "alcohol", "alc", "beauty"]
+        "amazon", "ebay", "christian", "cologne", "essential", "oil", "ethanol", "ingredients", "batch", "exp", "lot", "collection", "collections", "bahrain", "kuwait", "saudi", "arabia", "oman", "qatar", "dubai", "com", "www", "uk", "usa", "uae", "eu", "ae", "de", "fr", "it", "paris", "london", "made", "france", "italy", "3", "4", "100ml", "50ml", "vol", "alcohol", "alc", "beauty"]
 
     /// "Eau Sauvage" is a name of its own, not "Sauvage" with a stray word, so such an "eau" stays joined to what follows.
     static func words(_ s: String) -> [String] {
@@ -152,16 +152,21 @@ enum Recognise {
             let inText = full.contains(" \(long) ") || full.contains(" \(short) "), inName = own.contains(" \(long) ") || own.contains(" \(short) ")
             if inName { s += inText ? 3 : -4 }
         }
-        return (s, houseSeen && left.isEmpty)
+        // "For men" on a label rules out the women's version of the same name.
+        let w = Set(words(name)), men: Set<String> = ["men", "man", "homme", "him"], women: Set<String> = ["women", "woman", "femme", "her"], tw = Set(t)
+        if !w.isDisjoint(with: men), !tw.isDisjoint(with: women), tw.isDisjoint(with: men) { s -= 5 }
+        if !w.isDisjoint(with: women), !tw.isDisjoint(with: men), tw.isDisjoint(with: women) { s -= 5 }
+        // Shops that fill their own bottles leave the house out; a full name of two words or more still settles it.
+        return (s, left.isEmpty && (houseSeen || n.count >= 2))
     }
 
     /// Perfumes that fit any of the texts, best first. The first text is the cleanest: a perfume that accounts for all of it ends the search.
     @MainActor
-    static func perfumes(from texts: [String], queries: [String], strict: Bool, loose: Bool) async -> [SearchHit] {
+    static func perfumes(from texts: [String], queries: [String], strict: Bool, loose: Bool, exactly: [String]? = nil) async -> [SearchHit] {
         var found: [String: (hit: SearchHit, score: Int)] = [:]
         var exact = false
         func consider(_ hit: SearchHit) {
-            if let first = texts.first, score(hit.name, hit.house, in: first, strict: true, loose: loose)?.exact == true { exact = true }
+            if (exactly ?? Array(texts.prefix(1))).contains(where: { score(hit.name, hit.house, in: $0, strict: true, loose: loose)?.exact == true }) { exact = true }
             let marks = texts.compactMap { score(hit.name, hit.house, in: $0, strict: strict, loose: loose)?.points }
             guard let best = marks.max() else { return }
             let total = best + min(marks.count, 4) + (hit.local != nil ? 1 : 0)
@@ -175,7 +180,7 @@ enum Recognise {
             let house = Catalog.shared.brandName(p)
             consider(SearchHit(id: Normal.key(p.name, house), name: p.name, house: house, local: p))
         }
-        for q in queries.prefix(4) where q.count >= 3 && !exact {
+        for q in queries.prefix(5) where q.count >= 3 && !exact {
             var done = false
             func add(_ list: [WebPerfume]) { for w in list { consider(SearchHit(id: w.id, name: w.name, house: w.house, web: w)) } }
             let web = Task { @MainActor in
@@ -191,7 +196,7 @@ enum Recognise {
             let start = Date()
             while !done, !exact, !Task.isCancelled {
                 let waited = Date().timeIntervalSince(start)
-                if waited > 11 { break }
+                if waited > (loose ? 7 : 11) { break }
                 try? await Task.sleep(for: .milliseconds(80))
             }
             web.cancel(); live.cancel()
@@ -214,6 +219,8 @@ enum Recognise {
 
     // MARK: Barcodes
 
+    /// A number a shop printed for itself. It means nothing elsewhere, but Aurae can learn it.
+    static func isShopCode(_ c: String) -> Bool { !isValid(c) && (5...20).contains(c.count) && c.contains(where: \.isNumber) && c.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") } }
     static func isValid(_ code: String) -> Bool {
         guard [8, 12, 13].contains(code.count), code.allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
         let d = code.reversed().compactMap(\.wholeNumberValue)
@@ -248,6 +255,7 @@ enum Recognise {
                 return SearchHit(id: w.id, name: w.name, house: w.house, web: w)
             }
         }
+        guard isValid(code) else { return [] }
         let titles = await BarcodeNames.titles(code)
         Demo.log("barcode \(code) titles \(titles.count): \(titles.prefix(4).joined(separator: " | "))")
         guard !titles.isEmpty else { return [] }
@@ -285,14 +293,14 @@ enum Recognise {
         let o = CGImagePropertyOrientation(image.imageOrientation)
         return await Task.detached(priority: .userInitiated) {
             let bars = VNDetectBarcodesRequest(), text = VNRecognizeTextRequest()
-            bars.symbologies = [.ean13, .ean8, .upce, .code128]
+            bars.symbologies = [.ean13, .ean8, .upce, .code128, .code39, .itf14, .i2of5]
             text.recognitionLevel = .accurate
             text.usesLanguageCorrection = false
             let h = VNImageRequestHandler(cgImage: cg, orientation: o)
             try? h.perform([bars])
             try? h.perform([text])
             var s = Seen()
-            s.codes = (bars.results ?? []).compactMap(\.payloadStringValue).filter(isValid)
+            s.codes = (bars.results ?? []).compactMap(\.payloadStringValue).filter { isValid($0) || isShopCode($0) }
             s.lines = (text.results ?? []).sorted { $0.boundingBox.height > $1.boundingBox.height }
                 .compactMap { $0.topCandidates(1).first }.filter { $0.confidence > 0.25 && $0.string.count > 1 }.map(\.string)
             return s
@@ -306,16 +314,32 @@ enum Recognise {
             let r = await perfumes(from: [o], queries: [typed(telling(o).prefix(5))], strict: false, loose: true)
             if !r.isEmpty { return r }
         }
-        let lines = all
-        let useful = lines.map { typed(telling($0)) }.filter { $0.count >= 2 }.prefix(6)
-        guard let a = useful.first else { return [] }
-        let rest = useful.dropFirst()
-        var queries: [String] = []
-        if let b = rest.first { queries.append(a + " " + b) }
-        if let c = rest.dropFirst().first { queries.append(a + " " + c) }
-        queries.append(a)
-        if let b = rest.first { queries.append(b) }
-        return await perfumes(from: [useful.prefix(4).joined(separator: " "), lines.joined(separator: " ")], queries: queries, strict: false, loose: true)
+        // Arabic lettering read as Latin letters, batch numbers and the like would only confuse the search.
+        let lines = all.filter { l in l.unicodeScalars.filter { $0.properties.isAlphabetic }.count * 2 >= l.count }
+        let useful = lines.map { typed(telling($0).filter { w in w.allSatisfy(\.isASCII) && !(w.contains(where: \.isNumber) && w.contains(where: \.isLetter) && w.count > 4) }) }
+            .filter { $0.count >= 2 }
+        guard !useful.isEmpty else { return [] }
+        // A shop's own label prints its name big and the perfume's small, so a line that reads like a full name goes first.
+        func words3(_ l: String) -> Int { l.split(separator: " ").count }
+        let named = useful.filter { words3($0) >= 3 || (words3($0) == 2 && $0.split(separator: " ").contains { Normal.flankers.contains(String($0)) }) }
+            .sorted { min(words3($0), 5) > min(words3($1), 5) }
+        let short = useful.filter { !named.contains($0) }
+        var queries = Array(named.prefix(2))
+        if short.count > 1 { queries.append(short[0] + " " + short[1]) }
+        if short.count > 2 { queries.append(short[0] + " " + short[2]) }
+        queries += useful.prefix(3)
+        let whole = lines.joined(separator: " ")
+        let loud = Set(useful.flatMap { $0.split(separator: " ").map(String.init) }.filter { Normal.flankers.contains($0) })
+        // One line can settle it only if no other line adds a word like "Intense".
+        let settling = named.filter { l in loud.isSubset(of: Set(l.split(separator: " ").map(String.init))) } + [useful.prefix(4).joined(separator: " ")]
+        var seen = Set<String>()
+        return await perfumes(from: settling + [whole], queries: queries.filter { seen.insert($0).inserted }, strict: false, loose: true, exactly: settling)
+    }
+
+    /// True when the label never names the perfume's house: a shop's own bottling, not the brand's.
+    static func houseMissing(_ hit: SearchHit, in lines: [String]) -> Bool {
+        let h = telling(hit.house), t = lines.flatMap(words)
+        return !lines.isEmpty && !h.isEmpty && !h.contains { w in t.contains { same($0, w, loose: true) } }
     }
 }
 
@@ -425,10 +449,12 @@ final class ScanModel {
     /// What the barcode said, while its box is being checked.
     private(set) var claimed: SearchHit?
     var fromBarcode = false
+    /// The label leaves out the house, as shops that fill their own bottles do.
+    var shopBottled = false
     @ObservationIgnored weak var scanner: DataScannerViewController?
     @ObservationIgnored private var job: Task<Void, Never>?
 
-    func reset() { job?.cancel(); hits = []; code = nil; claimed = nil; note = nil; fromBarcode = false; withAnimation(Theme.spring) { phase = .ready } }
+    func reset() { job?.cancel(); hits = []; code = nil; claimed = nil; note = nil; fromBarcode = false; shopBottled = false; withAnimation(Theme.spring) { phase = .ready } }
 
     /// The barcode gave an answer; now see whether the name on the box agrees.
     func checkBox() {
@@ -437,8 +463,9 @@ final class ScanModel {
     }
 
     func saw(barcode c: String, store: UserStore) {
-        guard phase == .ready, claimed == nil, Recognise.isValid(c), c != unknownCode else { return }
-        lookUp(c, store: store)
+        guard phase == .ready, claimed == nil, c != unknownCode else { return }
+        if Recognise.isValid(c) || !Recognise.remembered(c).isEmpty { lookUp(c, store: store) }
+        else if Recognise.isShopCode(c) { withAnimation(Theme.spring) { unknownCode = c } }      // the hint now asks for the name
     }
 
     func lookUp(_ c: String, store: UserStore) {
@@ -449,7 +476,7 @@ final class ScanModel {
             let r = await Recognise.perfumes(barcode: c, store: store)
             guard !Task.isCancelled else { return }
             if r.isEmpty { unknownCode = c }
-            note = nil; fromBarcode = !r.isEmpty
+            note = nil; fromBarcode = !r.isEmpty; shopBottled = false
             show(r, otherwise: "No shop lists this barcode. Turn the box to its name and tap the button, and Aurae will know this barcode next time.")
         }
     }
@@ -496,6 +523,11 @@ final class ScanModel {
         }
         if note == nil || note!.hasPrefix("The name"), let n = r.first, let odd = Recognise.oddSpelling(of: n, in: s.lines) {
             note = "The box seems to say \u{201C}\(odd)\u{201D}. That can mean a copy, or just a letter the camera misread."
+        }
+        shopBottled = false
+        if note == nil || note!.hasPrefix("Only"), !s.lines.isEmpty, let n = r.first, Recognise.houseMissing(n, in: s.lines) {
+            shopBottled = true
+            if note == nil { note = "The label doesn't mention \(n.house), so this looks like a shop's own version of \(n.name)." }
         }
         claimed = nil
         show(r, otherwise: s.lines.isEmpty ? "No lettering could be read. Move closer and keep the name in the frame."
@@ -580,11 +612,12 @@ struct ScanView: View {
             TextField("Numbers under the bars", text: $typed).keyboardType(.numberPad)
             Button("Look up") {
                 let c = typed.filter(\.isNumber); typed = ""
-                if Recognise.isValid(c) { model.lookUp(c, store: store) }
+                if Recognise.isValid(c) || !Recognise.remembered(c).isEmpty { model.lookUp(c, store: store) }
                 else { withAnimation(Theme.spring) { model.phase = .nothing("That number isn't a full barcode. Check the digits under the bars and type them all.") } }
             }
             Button("Cancel", role: .cancel) { typed = "" }
         }
+        .onChange(of: model.phase) { _, p in if p == .found, model.shopBottled { copy = true } }
         .sensoryFeedback(.success, trigger: model.phase) { _, new in new == .found }
     }
 
@@ -609,7 +642,8 @@ struct ScanView: View {
         case .ready:
             VStack(spacing: 16) {
                 Text(model.unknownCode == nil && model.claimed == nil ? "Point at the barcode, or frame the name on the box or bottle and tap the button."
-                                              : "Now frame the name on the box and tap the button.")
+                                              : (model.unknownCode.map { !Recognise.isValid($0) } == true ? "That's the shop's own barcode. Frame the perfume's name and tap the button; Aurae will know this barcode next time."
+                                                 : "Now frame the name on the box and tap the button."))
                     .font(Theme.label(14)).foregroundStyle(Theme.cream.opacity(0.85)).multilineTextAlignment(.center).padding(.horizontal, 24)
                 HStack {
                     PhotosPicker(selection: $photo, matching: .images) { small("photo", "Photo") }
@@ -752,22 +786,38 @@ struct ScanView: View {
                 }
             }
         }
-        for rows in [[("SAUVAGE", 130), ("Dior", 90), ("ELIXIR", 70), ("60 ml 2.0 fl.oz.", 34)], [("SUAVAGE", 130), ("Dior", 90), ("Eau de Parfum", 40)],
-                     [("Smart Collection", 80), ("No. 214", 60), ("Inspired by Creed Aventus", 50)], [("CLUB DE NUIT", 100), ("INTENSE MAN", 80), ("ARMAF", 70)]] as [[(String, CGFloat)]] {
-            let s = await Recognise.read(drawn(rows)), r = await Recognise.perfumes(label: s.lines, store: store)
-            Demo.log("label \(s.lines) -> \(r.prefix(4).map { $0.name + " / " + $0.house }) odd \(r.first.flatMap { Recognise.oddSpelling(of: $0, in: s.lines) } ?? "-")")
+        // A local shop's label: its own name in big letters, the perfume's in small ones, its own barcode.
+        let shop = UIGraphicsImageRenderer(size: CGSize(width: 1512, height: 1100)).image { c in
+            UIColor(white: 0.45, alpha: 1).setFill(); c.fill(CGRect(x: 0, y: 0, width: 1512, height: 1100))
+            UIColor(red: 0.8, green: 0.8, blue: 0.9, alpha: 1).setFill(); c.fill(CGRect(x: 520, y: 300, width: 500, height: 470))
+            func put(_ s: String, _ size: CGFloat, _ x: CGFloat, _ y: CGFloat) {
+                (s as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: .bold), .foregroundColor: UIColor(white: 0.2, alpha: 1)])
+            }
+            put("GOLDEN", 34, 790, 350); put("COLLECTIONS", 24, 760, 388); put("PERFUME", 18, 850, 416)
+            put("LE MALE ELIXIR ABSOLU MEN", 29, 552, 442); put("\u{0644}\u{0648} \u{0645}\u{064A}\u{0644} \u{0627}\u{0644}\u{0643}\u{0633}\u{064A}\u{0631}", 26, 640, 482)
+            put("33ML", 18, 540, 560); put("ESSENTIAL OIL", 20, 540, 590); put("ETHANOL", 20, 540, 618); put("QC2BINV5", 20, 540, 646)
+            if let f = CIFilter(name: "CICode128BarcodeGenerator", parameters: ["inputMessage": Data("00110770".utf8)]), let o = f.outputImage,
+               let g = CIContext().createCGImage(o, from: o.extent) { c.cgContext.interpolationQuality = .none; UIImage(cgImage: g).draw(in: CGRect(x: 715, y: 565, width: 270, height: 120)) }
+            put("00110770", 18, 800, 690)
         }
-        for (n, h) in [("Khamrah", "Lattafa"), ("Club de Nuit Intense Man", "Armaf"), ("Jean Lowe Immortel", "Maison Alhambra"), ("9 PM", "Afnan"), ("Yara", "Lattafa"), ("Turathi Blue", "Afnan"), ("Hawas for Him", "Rasasi"), ("Sauvage", "Dior")] {
+        func rowsLabel(_ rows: [(String, CGFloat)]) -> UIImage { drawn(rows) }
+        for (i, image) in [shop, rowsLabel([("SAUVAGE", 130), ("Dior", 90), ("ELIXIR", 70), ("60 ml 2.0 fl.oz.", 34)]), rowsLabel([("SUAVAGE", 130), ("Dior", 90), ("Eau de Parfum", 40)]),
+                           rowsLabel([("CLUB DE NUIT", 100), ("INTENSE MAN", 80), ("ARMAF", 70)]), rowsLabel([("AL HAYAT PERFUMES", 90), ("BACCARAT ROUGE 540 WOMEN", 44), ("30 ML", 30)]),
+                           rowsLabel([("GOLDEN", 90), ("COLLECTIONS", 60), ("IMAGINATION MEN", 44), ("ETHANOL", 30)])].enumerated() {
+            let s = await Recognise.read(image)
+            let t = Date(), r = await Recognise.perfumes(label: s.lines, store: store)
+            Demo.log("label \(i) codes \(s.codes) \(s.lines) -> \(r.prefix(4).map { $0.name + " / " + $0.house }) in \(Int(Date().timeIntervalSince(t)))s odd \(r.first.flatMap { Recognise.oddSpelling(of: $0, in: s.lines) } ?? "-") shop \(r.first.map { Recognise.houseMissing($0, in: s.lines) } ?? false)")
+        }
+        for (n, h) in [("Club de Nuit Intense Man", "Armaf")] {
             let o = Recognise.isInspiredHouse(h) ? await Recognise.comparedTo(n, h) : nil
             Demo.log("compared \(n) / \(h) -> \(o.map { $0.name + " / " + $0.house } ?? "none")")
         }
         for c in ["3348901250146", "6290362342373"] {
             Demo.log("scan \(c) -> \(await Recognise.perfumes(barcode: c, store: store).prefix(4).map { $0.name + " / " + $0.house })")
         }
-        model.lookUp("6291108737194", store: store)
+        model.use(shop, store: store)
         while case .working = model.phase { try? await Task.sleep(for: .milliseconds(200)) }
-        model.note = "The box says Khamrah, but its barcode belongs to Khamrah Qahwa. Copies often borrow a barcode, so Aurae went with the box."
-        Demo.log("scan 6291108737194 -> \(model.hits.prefix(4).map { $0.name + " / " + $0.house })")
+        Demo.log("shop label -> \(model.hits.prefix(4).map { $0.name + " / " + $0.house }) note \(model.note ?? "-") waiting code \(model.unknownCode ?? "-")")
     }
 }
 
@@ -849,7 +899,7 @@ private struct CameraFeed: UIViewControllerRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(onCode) }
     func makeUIViewController(context: Context) -> DataScannerViewController {
-        let v = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.ean13, .ean8, .upce, .code128])], qualityLevel: .balanced,
+        let v = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.ean13, .ean8, .upce, .code128, .code39, .itf14, .i2of5])], qualityLevel: .balanced,
                                           recognizesMultipleItems: false, isHighFrameRateTrackingEnabled: false, isPinchToZoomEnabled: true,
                                           isGuidanceEnabled: false, isHighlightingEnabled: true)
         v.delegate = context.coordinator
