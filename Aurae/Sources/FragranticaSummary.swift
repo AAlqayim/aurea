@@ -106,8 +106,10 @@ final class CommunityModel {
     }
 
     private func openSite(_ site: CommunityService.Site, _ known: String?, _ name: String, _ house: String) async {
+        Demo.log("\(name) \(site) start")
         var url = known
         if url == nil { url = await CommunityService.shared.link(site, name: name, house: house) }
+        Demo.log("\(name) \(site) link \(url ?? "none")")
         withAnimation(Theme.spring) {
             if site == .fragrantica { links?.fragrantica = url } else { links?.parfumo = url }
         }
@@ -141,17 +143,20 @@ final class CommunityModel {
         if let old = CommunityService.remembered(fragrantica: url) { fragrantica = .ready(old); onUpdate?() }
         do {
             let d = try await withTimeout(30) { try await CommunityService.shared.fragrantica(url) }
+            Demo.log("fragrantica read \(d.name ?? "") accords \(d.accords.count) notes \(d.top.count)/\(d.heart.count)/\(d.base.count)")
             withAnimation(Theme.spring) { fragrantica = .ready(d) }
             onUpdate?()
             if !d.hasPerformance {
                 votesLoading = true
                 let full = await CommunityService.shared.fragranticaVotes(d)
                 votesLoading = false
+                Demo.log("votes \(full.hasPerformance)")
                 withAnimation(.smooth(duration: 0.5)) { fragrantica = .ready(full) }
                 onUpdate?()
             }
         } catch {
             if case .ready = fragrantica { return }      // an older copy is better than an error
+            Demo.log("fragrantica failed \(error)")
             withAnimation(Theme.spring) { fragrantica = .failed(error.localizedDescription) }
         }
     }
@@ -161,10 +166,12 @@ final class CommunityModel {
         if let old = CommunityService.remembered(parfumo: url) { parfumo = .ready(old); onUpdate?() }
         do {
             let d = try await withTimeout(40) { try await CommunityService.shared.parfumo(url) }
+            Demo.log("parfumo read \(d.name ?? "") scores \(d.scores.count)")
             withAnimation(Theme.spring) { parfumo = .ready(d) }
             onUpdate?()
         } catch {
             if case .ready = parfumo { return }
+            Demo.log("parfumo failed \(error)")
             withAnimation(Theme.spring) { parfumo = .failed(error.localizedDescription) }
         }
     }

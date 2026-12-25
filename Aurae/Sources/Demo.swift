@@ -16,6 +16,14 @@ enum Demo {
         args.firstIndex(of: k).flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
     }
 
+    /// Timings for the automated check, written where the test machine can read them.
+    static func log(_ s: String) {
+        guard isOn else { return }
+        let u = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("timing.txt")
+        let line = String(format: "%.1f ", ProcessInfo.processInfo.systemUptime) + s + "\n"
+        if let h = try? FileHandle(forWritingTo: u) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() } else { try? Data(line.utf8).write(to: u) }
+    }
+
     static let web = WebPerfume(name: "Wild Rush", house: "Initio Parfums Prives")
 
     @MainActor static func seed(_ store: UserStore) {
@@ -48,6 +56,7 @@ enum Demo {
         case "compare": .compare
         case "top": .top
         case "web": .web(web)
+        case "live": .live(RemoteRef(slug: "Naxos", name: "Naxos", house: "Xerjoff", family: ""))
         case let s? where s.hasPrefix("p:"): Catalog.shared.perfumes.first { $0.id.contains(s.dropFirst(2)) }.map { .perfume($0.id) }
         case "perfume": Catalog.shared.perfumes.first { $0.id.hasSuffix("layton") }.map { .perfume($0.id) }
         default: nil

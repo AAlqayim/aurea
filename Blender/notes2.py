@@ -139,7 +139,7 @@ def ylang():
     ball(.13,(0,0,.08),M((.62,.70,.25),.5))
 def saffron():
     v=(.60,.42,.82)
-    with grp((0,0,-.42),(0,0,0),.86):
+    with grp((0,0,-.22),(0,0,0),.74):
         for i in range(6): p=petal(1.15,.34,.5,.14,M(v if i%2 else (.68,.52,.88),.45,Subsurface_Weight=.25));p.rotation_mode='ZXY';p.rotation_euler=(math.radians(52 if i%2 else 40),0,math.radians(60*i))
         for i,a in enumerate((20,140,260)): x,y=math.cos(math.radians(a)),math.sin(math.radians(a)); tube([(0,0,.1),(.12*x,.12*y,.7),(.42*x,.42*y-.05,1.12)],.035,M((.86,.16,.06),.45),[.5,.8,1.4])
         for a in(80,200,320): x,y=math.cos(math.radians(a)),math.sin(math.radians(a)); tube([(0,0,.1),(.12*x,.12*y,.72)],.035,M((.98,.76,.15),.5))
@@ -440,7 +440,7 @@ def cup(c,lf):
 blacktea=lambda: cup((.55,.18,.05),(.24,.16,.10));greentea=lambda: cup((.72,.76,.30),(.28,.52,.20))
 def cognac():
     g=clear();o=B.lathe('g',[(0,-1.05),(.50,-1.04),(.48,-1.0),(.07,-.94),(.05,-.60),(.30,-.50),(.62,-.18),(.68,.20),(.56,.60),(.44,.92),(.42,.92),(.54,.58),(.655,.20),(.60,-.16),(.28,-.46),(0,-.50)]);B.smooth(o,40);setm(o,g)
-    o=B.lathe('l',[(0,-.485),(.27,-.445),(.585,-.155),(.64,.12),(0,.12)]);B.smooth(o,40);setm(o,M((.90,.45,.10),.25,Subsurface_Weight=.2,Emission_Color=(.75,.22,.02,1),Emission_Strength=.35))
+    o=B.lathe('l',[(0,-.485),(.27,-.445),(.585,-.155),(.64,.12),(0,.12)]);B.smooth(o,40);setm(o,M((.62,.26,.05),.75,Emission_Color=(.60,.17,.015,1),Emission_Strength=.22))
 def rum():
     g=clear();o=B.lathe('g',[(0,-.85),(.60,-.85),(.63,-.80),(.70,.70),(.66,.70),(.60,-.66),(0,-.68)]);B.smooth(o,40);setm(o,g);o=B.lathe('l',[(0,-.665),(.59,-.645),(.625,.10),(0,.10)]);B.smooth(o,40);setm(o,M((.72,.32,.08),.25,Subsurface_Weight=.2,Emission_Color=(.45,.12,.01,1),Emission_Strength=.35))
     for x,y,z,r in((-.18,-.05,.12,(20,10,20)),(.22,.05,.18,(-12,24,50))): bpy.ops.mesh.primitive_cube_add(size=.42,location=(x,y,z));o=bpy.context.object;rot(o,*r);b=o.modifiers.new('b','BEVEL');b.width=.05;b.segments=4;setm(o,M((.94,.97,1),.08,Transmission_Weight=.5,Subsurface_Weight=.3))
