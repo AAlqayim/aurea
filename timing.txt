@@ -1,0 +1,17 @@
+591.2 label 0 codes ["00110770"] ["GOLDEN", "LE MALE ELIXIR ABSOLU MEN", "COLLECTIONS", "QC2BINV5", "ETHANOL", "ESSENTIAL OIL", "33ML", "00110770", "PERFUME"] -> ["Le Male Elixir Absolu / Jean Paul Gaultier", "Le Male Elixir / Jean Paul Gaultier", "Le Male Le Parfum / Jean Paul Gaultier", "Le Male / Jean Paul Gaultier"] in 1s odd - shop true
+597.2 label 1 codes [] ["SAUVAGE", "Dior", "ELIXIR", "60 ml 2.0 fl.oz."] -> ["Sauvage Elixir / Dior", "Sauvage / Dior", "Sauvage Parfum / Dior", "Sauvage Extrait / Dior"] in 0s odd - shop false
+600.8 label 2 codes [] ["SUAVAGE", "Dior", "Eau de Parfum"] -> ["Sauvage / Dior"] in 0s odd Suavage shop false
+604.4 label 3 codes [] ["CLUB DE NUIT", "INTENSE MAN", "ARMAF"] -> ["Club de Nuit Intense Man / Armaf"] in 0s odd - shop false
+608.4 label 4 codes [] ["AL HAYAT PERFUME,", "BACCARAT ROUGE 540 WOMEN", "30 ML"] -> ["Baccarat Rouge 540 / Maison Francis Kurkdjian"] in 0s odd - shop true
+618.6 label 5 codes [] ["GOLDEN", "COLLECTIONS", "IMAGINATION MEN", "ETHANOL"] -> ["Imagination / Louis Vuitton", "Imagination / Areej", "Imagination / Oriflame", "Imagination / Rasasi"] in 7s odd - shop true
+622.8 label 6 codes [] ["GOLDEN", "COLLECTIONS", "ERBA PURA UNISEX", "ETHANOL"] -> ["Erba Pura / Xerjoff"] in 0s odd - shop true
+625.7 label 7 codes [] ["GOLDEN", "PERFUME", "BLACK OPIUM WOMEN"] -> ["Black Opium / Yves Saint Laurent"] in 0s odd - shop true
+635.7 label 8 codes [] ["GOLDEN", "COLLECTIONS", "SAUVAGE MEN"] -> ["Sauvage / Dior", "Sauvage Parfum / Dior", "Sauvage / Alta Moda", "Sauvage / Nish Parfum"] in 7s odd - shop true
+635.7 compared Club de Nuit Intense Man / Armaf -> Aventus / Creed
+636.3 barcode 3348901250146 titles 9: Dior Men's Sauvage Eau de Toilette Spray, 3.4 oz. | Dior Men's Sauvage EDT Spray 3.4 oz Fragrances 3348901250146 ... - Jomashop | Amazon.com: Dior Sauvage Eau de Toilette Spray for Men | Dior Sauvage / Christian Dior EDT Spray "new Fragrance" 3.4 ... - Jomashop
+636.4 scan 3348901250146 -> ["Sauvage / Dior"]
+637.0 barcode 6290362342373 titles 9: Khamrah - Dukhan by Lattafa for Unisex - 3.4 oz EDP Spray | Lattafa Men's Khamrah Dukhan EDP Spray 3.4 oz Fragrances 6290362342373 | Lattafa Khamrah Dukhan Unisex 100ML Edp Spray | Lattafa Khamrah Dukhan for Unisex Eau de Parfum Spray, 3.4 ... - Amazon
+638.9 scan 6290362342373 -> ["Khamrah Dukhan / Lattafa Perfumes", "Khamrah / Lattafa"]
+645.3 read codes ["00110770"] lines ["GOLDEN", "LE MALE ELIXIR ABSOLU MEN", "COLLECTIONS", "QC2BINV5", "ETHANOL", "ESSENTIAL OIL"]
+646.2 shop label -> ["Le Male Elixir Absolu / Jean Paul Gaultier", "Le Male Elixir / Jean Paul Gaultier", "Le Male Le Parfum / Jean Paul Gaultier", "Le Male / Jean Paul Gaultier"] note The label doesn't mention Jean Paul Gaultier, so this looks like a shop's own version of Le Male Elixir Absolu. waiting code 00110770
+646.2 shop barcode 00110770 next time -> ["Le Male Elixir Absolu / Jean Paul Gaultier"]
