@@ -861,9 +861,12 @@ enum Parse {
         for part in list.replacingOccurrences(of: "\\s+and\\s+", with: ",", options: .regularExpression).components(separatedBy: ",") {
             let n = part.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
             guard n.count > 1, n.count < 40, !out.contains(n) else { continue }
-            guard n.first?.isUppercase == true || n.first?.isNumber == true, n.split(separator: " ").count <= 5 else { return [] }   // note names are capitalised; prose isn't
+            guard n.split(separator: " ").count <= 5 else { return [] }
             out.append(n)
         }
+        // Note names are capitalised, bar the odd "elemi"; ordinary prose isn't.
+        guard out.filter({ $0.first?.isLowercase == false }).count * 2 > out.count else { return [] }
+        out = out.map { $0.prefix(1).uppercased() + $0.dropFirst() }
         return Array(out.prefix(20))
     }
 
