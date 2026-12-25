@@ -795,7 +795,8 @@ enum Parse {
         }
         // The page states its notes in one sentence that is there from the start; the pictures of them load later.
         d.top = stated("top", plain); d.heart = stated("(?:middle|heart)", plain); d.base = stated("base", plain)
-        if d.top.isEmpty && d.heart.isEmpty && d.base.isEmpty { d.heart = features(plain) }
+        // One level alone is somebody's remark in a comment, not the pyramid.
+        if [d.top, d.heart, d.base].filter({ !$0.isEmpty }).count < 2 { d.top = []; d.base = []; d.heart = features(plain) }
         if d.top.isEmpty && d.heart.isEmpty && d.base.isEmpty {
             d.top = notes(html, from: "Top Notes", to: ["Middle Notes", "Base Notes"])
             d.heart = notes(html, from: "Middle Notes", to: ["Base Notes"])
@@ -859,7 +860,9 @@ enum Parse {
         var out: [String] = []
         for part in list.replacingOccurrences(of: "\\s+and\\s+", with: ",", options: .regularExpression).components(separatedBy: ",") {
             let n = part.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
-            if n.count > 1, n.count < 40, !out.contains(n) { out.append(n) }
+            guard n.count > 1, n.count < 40, !out.contains(n) else { continue }
+            guard n.first?.isUppercase == true || n.first?.isNumber == true, n.split(separator: " ").count <= 5 else { return [] }   // note names are capitalised; prose isn't
+            out.append(n)
         }
         return Array(out.prefix(20))
     }

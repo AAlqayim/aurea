@@ -143,7 +143,7 @@ final class CommunityModel {
         if let old = CommunityService.remembered(fragrantica: url) { fragrantica = .ready(old); onUpdate?() }
         do {
             let d = try await withTimeout(30) { try await CommunityService.shared.fragrantica(url) }
-            Demo.log("fragrantica read \(d.name ?? "") accords \(d.accords.count) notes \(d.top.count)/\(d.heart.count)/\(d.base.count)")
+            Demo.log("fragrantica read \(d.name ?? "") accords \(d.accords.count) notes \(d.top.count)/\(d.heart.count)/\(d.base.count) \((d.top + d.heart + d.base).joined(separator: ","))")
             withAnimation(Theme.spring) { fragrantica = .ready(d) }
             onUpdate?()
             if !d.hasPerformance {
@@ -173,7 +173,7 @@ final class CommunityModel {
         if let old = CommunityService.remembered(parfumo: url) { parfumo = .ready(old); onUpdate?() }
         do {
             let d = try await withTimeout(40) { try await CommunityService.shared.parfumo(url) }
-            Demo.log("parfumo read \(d.name ?? "") scores \(d.scores.count)")
+            Demo.log("parfumo read \(d.name ?? "") scores \(d.scores.count) notes \(d.top.count)/\(d.heart.count)/\(d.base.count) \((d.top + d.heart + d.base).joined(separator: ","))")
             withAnimation(Theme.spring) { parfumo = .ready(d) }
             onUpdate?()
         } catch {
