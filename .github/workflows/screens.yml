@@ -7,7 +7,7 @@ permissions:
   contents: write
 jobs:
   screens:
-    runs-on: ${{ matrix.part == 'walk' && 'macos-15' || 'macos-26' }}
+    runs-on: macos-15
     timeout-minutes: 30
     strategy:
       fail-fast: false
