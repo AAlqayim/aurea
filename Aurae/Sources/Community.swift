@@ -764,6 +764,9 @@ enum Parse {
         for (k, v) in ["&amp;": "&", "&quot;": "\"", "&#39;": "'", "&apos;": "'", "&nbsp;": " ", "&lt;": "<", "&gt;": ">", "&eacute;": "é", "&egrave;": "è"] {
             r = r.replacingOccurrences(of: k, with: v)
         }
+        while let m = r.firstMatch(of: /&#[xX]([0-9a-fA-F]{1,5});/) {
+            r.replaceSubrange(m.range, with: UInt32(m.1, radix: 16).flatMap(Unicode.Scalar.init).map { String(Character($0)) } ?? " ")
+        }
         while let m = r.firstMatch(of: /&#(\d{1,6});/) {
             r.replaceSubrange(m.range, with: UInt32(m.1).flatMap(Unicode.Scalar.init).map { String(Character($0)) } ?? " ")
         }

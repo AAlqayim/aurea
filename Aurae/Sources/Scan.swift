@@ -14,9 +14,21 @@ enum Recognise {
         "perfume", "perfumes", "parfums", "fragrance", "fragrances", "for", "men", "women", "man", "woman", "mens", "womens", "unisex", "him", "her", "male", "female", "ladies", "pour",
         "by", "the", "of", "and", "a", "an", "with", "in", "at", "from", "new", "tester", "original", "genuine", "authentic", "sealed", "box", "boxed", "bottle", "gift", "set", "size", "brand",
         "buy", "online", "shop", "store", "price", "best", "sale", "offer", "cheap", "free", "shipping", "delivery", "ean", "upc", "gtin", "barcode", "code", "sku", "lookup", "search",
-        "amazon", "ebay", "com", "www", "uk", "usa", "uae", "eu", "ae", "de", "fr", "it", "paris", "london", "made", "france", "italy", "3", "4", "100ml", "50ml", "vol", "alcohol", "alc", "beauty"]
+        "amazon", "ebay", "christian", "cologne", "com", "www", "uk", "usa", "uae", "eu", "ae", "de", "fr", "it", "paris", "london", "made", "france", "italy", "3", "4", "100ml", "50ml", "vol", "alcohol", "alc", "beauty"]
 
-    static func words(_ s: String) -> [String] { Normal.words(s).split(separator: " ").map(String.init) }
+    /// "Eau Sauvage" is a name of its own, not "Sauvage" with a stray word, so such an "eau" stays joined to what follows.
+    static func words(_ s: String) -> [String] {
+        var out: [String] = [], joining = false
+        let w = Normal.words(s).split(separator: " ").map(String.init)
+        for (i, x) in w.enumerated() {
+            if joining { out.append("eau" + x); joining = false }
+            else if x == "eau", i + 1 < w.count, !["de", "parfum", "toilette", "cologne", "spray"].contains(w[i + 1]) { joining = true }
+            else { out.append(x) }
+        }
+        return out
+    }
+    /// The same words as someone would type them.
+    private static func typed(_ w: some Sequence<String>) -> String { w.map { $0.count > 5 && $0.hasPrefix("eau") ? "eau " + $0.dropFirst(3) : $0 }.joined(separator: " ") }
     static func telling(_ s: String) -> [String] {
         words(s).filter { !noise.contains($0) && !($0.first?.isNumber == true && ($0.hasSuffix("ml") || $0.hasSuffix("oz"))) && !($0.count >= 6 && $0.allSatisfy(\.isNumber)) }
     }
@@ -24,14 +36,15 @@ enum Recognise {
     private static func same(_ a: String, _ b: String) -> Bool { a == b || Normal.oneLetterApart(a, b) }
 
     /// How well a perfume fits some text. Every word of its name must be there; words left over count against it.
-    static func score(_ name: String, _ house: String, in text: String, strict: Bool) -> Int? {
+    static func score(_ name: String, _ house: String, in text: String, strict: Bool) -> (points: Int, exact: Bool)? {
         let t = words(text), h = Set(telling(house))
         var n = telling(name).filter { !h.contains($0) }
         if n.isEmpty { n = telling(name) }
         if n.isEmpty { n = words(name) }
         guard !n.isEmpty, n.allSatisfy({ w in t.contains { same($0, w) } }) else { return nil }
         var s = min(n.count, 4) * 10
-        s += h.contains { w in t.contains { same($0, w) } } ? 8 : -5
+        let houseSeen = h.contains { w in t.contains { same($0, w) } }
+        s += houseSeen ? 8 : -5
         let left = Set(telling(text)).filter { w in !n.contains { same($0, w) } && !h.contains(w) }
         s -= strict ? min(left.count, 4) * 3 : left.filter { Normal.flankers.contains($0) }.count * 4
         // Eau de Parfum and Eau de Toilette can be listed separately.
@@ -40,15 +53,17 @@ enum Recognise {
             let inText = full.contains(" \(long) ") || full.contains(" \(short) "), inName = own.contains(" \(long) ") || own.contains(" \(short) ")
             if inName { s += inText ? 3 : -4 }
         }
-        return s
+        return (s, houseSeen && left.isEmpty)
     }
 
-    /// Perfumes that fit any of the texts, best first.
+    /// Perfumes that fit any of the texts, best first. The first text is the cleanest: a perfume that accounts for all of it ends the search.
     @MainActor
     static func perfumes(from texts: [String], queries: [String], strict: Bool, store: UserStore) async -> [SearchHit] {
         var found: [String: (hit: SearchHit, score: Int)] = [:]
+        var exact = false
         func consider(_ hit: SearchHit) {
-            let marks = texts.compactMap { score(hit.name, hit.house, in: $0, strict: strict) }
+            if let first = texts.first, score(hit.name, hit.house, in: first, strict: true)?.exact == true { exact = true }
+            let marks = texts.compactMap { score(hit.name, hit.house, in: $0, strict: strict)?.points }
             guard let best = marks.max() else { return }
             let total = best + min(marks.count, 4) + (hit.local != nil ? 1 : 0)
             // The same perfume from two places is one answer; Aurae's own page comes first.
@@ -61,13 +76,28 @@ enum Recognise {
             let house = Catalog.shared.brandName(p)
             consider(SearchHit(id: Normal.key(p.name, house), name: p.name, house: house, local: p))
         }
-        for q in queries.prefix(4) where q.count >= 3 {
-            for w in await CommunityService.shared.webSearch(q) { consider(SearchHit(id: w.id, name: w.name, house: w.house, web: w)) }
-            if let s = try? await ScentoAPI.shared.search(q, kind: "any").detail.matches {
-                for r in s where (r.kind ?? "perfume") == "perfume" { consider(SearchHit(id: Normal.key(r.name, r.house ?? ""), name: r.name, house: r.house ?? "", scento: r)) }
+        for q in queries.prefix(4) where q.count >= 3 && !exact {
+            var done = false
+            func add(_ list: [WebPerfume]) { for w in list { consider(SearchHit(id: w.id, name: w.name, house: w.house, web: w)) } }
+            let web = Task { @MainActor in
+                add(await CommunityService.shared.webSearch(q) { partial in add(partial) })
+                done = true
             }
-            if (found.values.map(\.score).max() ?? 0) >= 17 { break }
+            let live = Task { @MainActor in
+                for r in (try? await ScentoAPI.shared.search(q, kind: "any").detail.matches) ?? [] where (r.kind ?? "perfume") == "perfume" {
+                    consider(SearchHit(id: Normal.key(r.name, r.house ?? ""), name: r.name, house: r.house ?? "", scento: r))
+                }
+            }
+            // Stop as soon as the answer is clear; a good but uncertain one gets a few seconds to be bettered.
+            let start = Date()
+            while !done, !exact, !Task.isCancelled {
+                let waited = Date().timeIntervalSince(start)
+                if waited > 9 || (waited > 4 && (found.values.map(\.score).max() ?? 0) >= 17) { break }
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+            web.cancel(); live.cancel()
             if Task.isCancelled { return [] }
+            if (found.values.map(\.score).max() ?? 0) >= 17 { break }
         }
         return found.values.filter { $0.score >= 5 }.sorted { ($0.score, $1.hit.name) > ($1.score, $0.hit.name) }.prefix(8).map(\.hit)
     }
@@ -111,11 +141,11 @@ enum Recognise {
         let need = titles.count >= 3 ? Int((Double(titles.count) * 0.5).rounded(.up)) : 1
         var agreed: [String] = []
         for w in titles.flatMap(telling) where counts[w, default: 0] >= need && !agreed.contains(w) { agreed.append(w) }
-        var queries = [agreed.prefix(6).joined(separator: " ")]
-        queries += titles.prefix(2).map { telling($0).prefix(5).joined(separator: " ") }
-        if agreed.count > 2 { queries.append(agreed.prefix(2).joined(separator: " ")) }
+        var queries = [typed(agreed.prefix(6))]
+        queries += titles.prefix(2).map { typed(telling($0).prefix(5)) }
+        if agreed.count > 2 { queries.append(typed(agreed.prefix(2))) }
         var seen = Set<String>()
-        let agreedText = agreed.joined(separator: " ")
+        let agreedText = typed(agreed)
         return await perfumes(from: [agreedText + (titles.contains { $0.localizedCaseInsensitiveContains("eau de toilette") || $0.localizedCaseInsensitiveContains("edt") } ? " eau de toilette" : "")] + titles,
                               queries: queries.filter { seen.insert($0).inserted }, strict: true, store: store)
     }
@@ -145,7 +175,7 @@ enum Recognise {
 
     @MainActor
     static func perfumes(label lines: [String], store: UserStore) async -> [SearchHit] {
-        let useful = lines.map { telling($0).joined(separator: " ") }.filter { $0.count >= 2 }.prefix(6)
+        let useful = lines.map { typed(telling($0)) }.filter { $0.count >= 2 }.prefix(6)
         guard let a = useful.first else { return [] }
         let rest = useful.dropFirst()
         var queries: [String] = []
@@ -153,7 +183,7 @@ enum Recognise {
         if let c = rest.dropFirst().first { queries.append(a + " " + c) }
         queries.append(a)
         if let b = rest.first { queries.append(b) }
-        return await perfumes(from: [lines.joined(separator: " ")], queries: queries, strict: false, store: store)
+        return await perfumes(from: [useful.prefix(4).joined(separator: " "), lines.joined(separator: " ")], queries: queries, strict: false, store: store)
     }
 }
 
@@ -519,6 +549,18 @@ struct ScanView: View {
         let s = await Recognise.read(label)
         let r = await Recognise.perfumes(label: s.lines, store: store)
         Demo.log("label \(s.lines) -> \(r.prefix(4).map { $0.name + " / " + $0.house })")
+        // Your two Sauvages, rated low, must not drag unrelated perfumes down.
+        let mine = UserStore()
+        func rate(_ k: String, _ v: Double) { if let p = Catalog.shared.perfumes.first(where: { $0.id.contains(k) }) { mine.setRating(v, p.id, toggles: false) } }
+        func average() -> String {
+            let t = Taste.learn(from: mine), all = Catalog.shared.perfumes.compactMap { p in FactsStore.shared.facts(p.id).flatMap { t.match($0) }?.percent }
+            let few = ["bleu-de", "oud-wood", "khamrah", "aventus"].map { k in "\(k) " + (Catalog.shared.perfumes.first { $0.id.contains(k) }.flatMap { FactsStore.shared.facts($0.id) }.flatMap { t.match($0) }.map { "\($0.percent)" } ?? "-") }
+            return "average \(all.reduce(0, +) / max(1, all.count)) " + few.joined(separator: ", ")
+        }
+        rate("1-million", 4); rate("y-edp", 4); rate("silver-mountain", 4); Demo.log("taste without Sauvage: " + average())
+        rate("dior-sauvage", 2); Demo.log("taste with Sauvage 2 stars: " + average())
+        rate("dior-sauvage", 2.5); Demo.log("taste with Sauvage 2.5 stars: " + average())
+        rate("dior-sauvage", 5); Demo.log("taste with Sauvage 5 stars: " + average())
         model.lookUp("6291108737194", store: store)
         while case .working = model.phase { try? await Task.sleep(for: .milliseconds(200)) }
         Demo.log("scan 6291108737194 -> \(model.hits.prefix(4).map { $0.name + " / " + $0.house })")
