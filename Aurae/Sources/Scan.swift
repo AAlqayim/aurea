@@ -45,8 +45,8 @@ enum Recognise {
         var s = min(n.count, 4) * 10
         let houseSeen = h.contains { w in t.contains { same($0, w) } }
         s += houseSeen ? 8 : -5
-        let left = Set(telling(text)).filter { w in !n.contains { same($0, w) } && !h.contains(w) }
-        s -= strict ? min(left.count, 4) * 3 : left.filter { Normal.flankers.contains($0) }.count * 4
+        let left = Set(telling(text)).filter { w in !w.allSatisfy(\.isNumber) && !n.contains { same($0, w) } && !h.contains(w) }
+        s -= (strict ? min(left.count, 4) * 3 : 0) + left.filter { Normal.flankers.contains($0) }.count * 4
         // Eau de Parfum and Eau de Toilette can be listed separately.
         let full = " " + t.joined(separator: " ") + " ", own = " " + words(name).joined(separator: " ") + " "
         for (long, short) in [("eau de parfum", "edp"), ("eau de toilette", "edt"), ("extrait", "extrait")] {
@@ -88,11 +88,11 @@ enum Recognise {
                     consider(SearchHit(id: Normal.key(r.name, r.house ?? ""), name: r.name, house: r.house ?? "", scento: r))
                 }
             }
-            // Stop as soon as the answer is clear; a good but uncertain one gets a few seconds to be bettered.
+            // Stop as soon as the answer is clear. "Khamrah" alone isn't clear when the box says "Khamrah Dukhan".
             let start = Date()
             while !done, !exact, !Task.isCancelled {
                 let waited = Date().timeIntervalSince(start)
-                if waited > 9 || (waited > 4 && (found.values.map(\.score).max() ?? 0) >= 17) { break }
+                if waited > 11 { break }
                 try? await Task.sleep(for: .milliseconds(80))
             }
             web.cancel(); live.cancel()
@@ -146,8 +146,18 @@ enum Recognise {
         if agreed.count > 2 { queries.append(typed(agreed.prefix(2))) }
         var seen = Set<String>()
         let agreedText = typed(agreed)
-        return await perfumes(from: [agreedText + (titles.contains { $0.localizedCaseInsensitiveContains("eau de toilette") || $0.localizedCaseInsensitiveContains("edt") } ? " eau de toilette" : "")] + titles,
+        var r = await perfumes(from: [agreedText + (titles.contains { $0.localizedCaseInsensitiveContains("eau de toilette") || $0.localizedCaseInsensitiveContains("edt") } ? " eau de toilette" : "")] + titles,
                               queries: queries.filter { seen.insert($0).inserted }, strict: true, store: store)
+        // Only a sister perfume was found: offer the one the shops name, and let its page look for the rest.
+        if let near = r.first, !r.contains(where: { score($0.name, $0.house, in: agreedText, strict: true)?.exact == true }) {
+            let house = Set(telling(near.house)), own = agreed.filter { !house.contains($0) }
+            let extra = own.filter { !telling(near.name).contains($0) }
+            if own.count <= 4, extra.contains(where: { Normal.flankers.contains($0) }) {
+                let w = WebPerfume(name: Normal.title(typed(own)), house: near.house)
+                r.insert(SearchHit(id: w.id, name: w.name, house: w.house, web: w), at: 0)
+            }
+        }
+        return r
     }
 
     // MARK: Pictures
