@@ -280,8 +280,8 @@ actor CommunityService {
                 // fall through to the browser
             } }
             guard allowBrowser, !Background.quiet else { throw CommunityError.blocked }
-            let loader = side || host.contains("parfumo") ? BrowserLoader.second : BrowserLoader.shared
-            do { return try await loader.html(url) } catch CommunityError.blocked where loader !== BrowserLoader.shared {
+            guard side || host.contains("parfumo") else { return try await BrowserLoader.shared.html(url) }
+            do { return try await BrowserLoader.second.html(url) } catch CommunityError.blocked {
                 return try await BrowserLoader.shared.html(url)      // the one that can show a check to the person
             }
         }
