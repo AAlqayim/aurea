@@ -210,6 +210,7 @@ struct StudioBottle: View {
         let at = abs(angle) / Studio.step, i = min(Studio.frames - 1, Int(at)), f = at - Double(i)
         let dims = look.shape.size, h = size.height
         let a = frame(i) ?? frames.values.first, b = f > 0.02 && i + 1 < Studio.frames ? frame(i + 1) : nil
+        let lean = look.shape.turns ? angle : angle * 0.25     // a flat label can only slide so far round a cylinder
         return ZStack {
             Ellipse().fill(RadialGradient(colors: [.black.opacity(0.62), .black.opacity(0.2), .clear], center: .center, startRadius: 0, endRadius: h * dims.w * 0.72))
                 .frame(width: h * dims.w * 1.44, height: h * dims.w * 1.44).scaleEffect(y: 0.13)
@@ -221,8 +222,8 @@ struct StudioBottle: View {
                 }
                 .scaleEffect(x: angle < 0 ? -1 : 1)
                 label(h, dims)
-                    .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0), perspective: 0.25)
-                    .position(x: size.width / 2 + sin(angle * .pi / 180) * dims.d / 2 * h, y: h * (0.925 - dims.h * 0.42 + 0.01))
+                    .rotation3DEffect(.degrees(lean), axis: (x: 0, y: 1, z: 0), perspective: 0.25)
+                    .position(x: size.width / 2 + sin(lean * .pi / 180) * dims.d / 2 * h, y: h * (0.925 - dims.h * 0.42 + 0.01))
                     .transition(.opacity)
             }
         }
