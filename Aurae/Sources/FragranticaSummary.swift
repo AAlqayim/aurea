@@ -148,6 +148,13 @@ final class CommunityModel {
             onUpdate?()
             if !d.hasPerformance {
                 votesLoading = true
+                // The summary picture is quick; the full vote counts replace it when they arrive.
+                Task { [weak self] in
+                    let quick = await CommunityService.shared.fragranticaSummary(d)
+                    guard let self, self.votesLoading, quick.hasPerformance else { return }
+                    Demo.log("summary picture read")
+                    withAnimation(.smooth(duration: 0.5)) { self.fragrantica = .ready(quick) }
+                }
                 let full = await CommunityService.shared.fragranticaVotes(d)
                 votesLoading = false
                 Demo.log("votes \(full.hasPerformance)")

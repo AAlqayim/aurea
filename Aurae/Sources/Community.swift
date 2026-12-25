@@ -197,6 +197,22 @@ enum Normal {
         if n.extrait != a.extrait { s -= 3 }
         return max(0, s)
     }
+
+    private static let flankers: Set<String> = ["intense", "intenso", "elixir", "sport", "noir", "night", "nuit", "absolu", "absolute", "absolue", "parfum", "extreme", "privee", "prive", "legere", "summer", "ete", "blue", "bleu", "gold", "rose",
+                                                "oud", "exclusif", "edition", "limited", "collector", "fraiche", "fresh", "cologne", "mist", "hair", "body", "lotion", "oil", "deodorant", "aqua", "eau", "royal", "black", "white", "red", "man", "woman", "homme", "femme", "qahwa", "dukhan"]
+    /// "XJ 1861 Naxos" for "Naxos": the full name plus a couple of harmless words. Never a flanker such as Elixir or Sport.
+    static func longerName(_ name: String, _ house: String, of wn: String, _ wh: String) -> Bool {
+        guard match(wn, house, want: wn, wh) >= 13 else { return false }      // the house must agree
+        let n = Set(core(name, house).words), a = Set(core(wn, wh).words)
+        let more = n.subtracting(a)
+        return !a.isEmpty && a.isSubset(of: n) && more.count <= 2 && more.isDisjoint(with: flankers) && core(name, house).extrait == core(wn, wh).extrait
+    }
+    /// A house without words like "Paris" or "Parfums", as sites often file it.
+    static func shortHouse(_ h: String) -> String {
+        let kept = h.split(separator: " ").filter { !trade.contains(words(String($0))) }
+        return kept.isEmpty ? h : kept.joined(separator: " ")
+    }
+    static func searchWords(_ name: String, _ house: String) -> String { core(name, house).words.isEmpty ? words(name) : words(name).split(separator: " ").filter { core(name, house).words.contains(String($0)) }.joined(separator: " ") }
 }
 
 enum CommunityError: LocalizedError {
@@ -376,6 +392,18 @@ actor CommunityService {
         return urls.compactMap(WebPerfume.init(fragranticaURL:))
     }
 
+    /// Parfumo's own search results: names and links only.
+    func parfumoSiteSearch(_ query: String) async -> [WebPerfume] {
+        guard let q = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed), !Background.quiet,
+              let u = URL(string: "https://www.parfumo.com/s_perfumes_x.php?in=1&filter=\(q)"), let page = try? await html(u) else { return [] }
+        var seen = Set<String>(), out: [WebPerfume] = []
+        for m in page.matches(of: /\/Perfumes\/([^"'\/?#\s]+)\/([^"'\/?#\s]+)/) where !["Tops", "Flops", "Trends", "New", "Discover", "Dupes"].contains(String(m.1)) {
+            let url = "https://www.parfumo.com" + String(m.0)
+            if seen.insert(url).inserted, let p = WebPerfume(parfumoURL: url) { out.append(p) }
+        }
+        return out
+    }
+
     private func searchEngines(_ query: String, page: Int) async -> [WebPerfume] {
         let ddgOffset = page == 0 ? "" : "&s=\(page * 30)&dc=\(page * 30 + 1)"
         let bingOffset = page == 0 ? "" : "&first=\(page * 10 + 1)"
@@ -526,6 +554,9 @@ actor CommunityService {
             .split(whereSeparator: { $0 == " " || $0 == "." })
             .joined(separator: "-")
         var out: [String] = []
+        // Houses Fragrantica files under a longer or older name.
+        let filed = ["kilian": "By-Kilian", "maison margiela": "Maison-Martin-Margiela", "margiela": "Maison-Martin-Margiela", "lattafa": "Lattafa-Perfumes", "kayali": "Kayali-Fragrances", "jo malone": "Jo-Malone-London", "initio": "Initio-Parfums-Prives"]
+        if let s = filed[words] ?? filed[Normal.words(Normal.shortHouse(house))] { out.append(s) }
         // Learned slugs first: exact house, then a longer Fragrantica name that contains it ("Lattafa" -> "Lattafa-Perfumes").
         if let s = learnedSlugs[words] { out.append(s) }
         let hw = Set(words.split(separator: " "))
@@ -573,7 +604,7 @@ actor CommunityService {
     /// Parfumo addresses follow /Perfumes/{House}/{Name}; try the likely spellings. If plain requests are
     /// refused, the page is opened in the app's browser instead (so the check can't silently fail).
     private func parfumoDirect(name: String, house: String) async -> String? {
-        let h = Self.underscored(house)
+        let h = Self.underscored(Normal.shortHouse(house))
         let n = Self.underscored(name)
         var candidates = [n, n + "_Eau_de_Parfum", n + "_Eau_de_Toilette", n + "_Extrait_de_Parfum", n + "_Parfum"]
         if let first = house.split(separator: " ").first.map(String.init), first.count > 2 {
@@ -626,12 +657,14 @@ actor CommunityService {
         func pick(_ p: WebPerfume) -> String? { site == .fragrantica ? p.fragrantica : p.parfumo }
         if let c = CommunityCache.get(key, CommunityLinksFound.self, maxAge: CommunityCache.addressAge),
            let u = site == .fragrantica ? c.fragrantica : c.parfumo { return u }
-        let missKey = "nolink|\(site)|" + key
-        if CommunityCache.get(missKey, Bool.self, maxAge: 24 * 3600) != nil { return nil }
+        let missKey = "nolink2|\(site)|" + key
+        if CommunityCache.get(missKey, Bool.self, maxAge: 1800) != nil { return nil }
 
         var best: (url: String, score: Int)?
+        var longer: [String] = []
         func consider(_ list: [WebPerfume]) {
             for p in list {
+                if let u = pick(p), !longer.contains(u), Normal.longerName(p.name, p.house, of: name, house) { longer.append(u) }
                 guard let u = pick(p) else { continue }
                 let s = Normal.match(p.name, p.house, want: name, house)
                 if s >= Normal.accept, s > (best?.score ?? 0) { best = (u, s) }
@@ -651,13 +684,17 @@ actor CommunityService {
                 if (best?.score ?? 0) >= Normal.certain { g.cancelAll(); break }
             }
         }
-        if best == nil {
-            consider(await fallbackEngines("\(name) \(house) \(filter)"))
-            if best == nil {
-                if site == .fragrantica { consider(await fragranticaSiteSearch("\(name) \(house)")) }
-                else if let u = await parfumoFromRange(name: name, house: house) { best = (u, Normal.certain) }
-            }
+        // The site's own search, by the perfume's name alone: houses are spelled too many ways to insist on them.
+        if best == nil, longer.count != 1 {
+            let plain = Normal.searchWords(name, house)
+            consider(await site == .fragrantica ? fragranticaSiteSearch(plain) : parfumoSiteSearch(plain))
         }
+        if best == nil, longer.count != 1 {
+            consider(await fallbackEngines("\(name) \(house) \(filter)"))
+            if best == nil, longer.isEmpty, site == .parfumo, let u = await parfumoFromRange(name: name, house: Normal.shortHouse(house)) { best = (u, Normal.certain) }
+        }
+        // One perfume whose full name contains this one is a safe answer; several aren't.
+        if best == nil, longer.count == 1 { best = (longer[0], Normal.accept) }
         guard !Task.isCancelled else { return best?.url }
         if let best { remember(site, best.url, key) } else if !Background.quiet { CommunityCache.set(missKey, true) }
         return best?.url
@@ -981,10 +1018,16 @@ final class BrowserLoader: NSObject, ObservableObject, WKNavigationDelegate {
         let read = "document.readyState === 'loading' ? '' : document.documentElement.outerHTML"
         let start = Date()
         var checked = false
+        var arrived: Date?
         while Date().timeIntervalSince(start) < 16 {
             try? await Task.sleep(for: .milliseconds(120))
             guard committed, let h = try? await webView.evaluateJavaScript(read) as? String, h.count > 400 else { continue }
-            if !CommunityService.isChallenge(h) { return h }
+            if !CommunityService.isChallenge(h) {
+                if arrived == nil { arrived = Date() }
+                let wants = url.path.hasPrefix("/perfume/") && !h.contains("/notes/")
+                if !wants || Date().timeIntervalSince(arrived!) > 3 { return h }
+                continue
+            }
             checked = true
             if Date().timeIntervalSince(start) > 6 { break }      // most checks clear by themselves before this
         }
@@ -1075,20 +1118,24 @@ extension CommunityService {
     func fragranticaVotes(_ base: FragranticaData) async -> FragranticaData {
         if base.hasPerformance { return base }
         var d = base
-        if let u = URL(string: base.url), let json = await BrowserLoader.shared.rendered(u, js: VotesReader.js),
+        if let u = URL(string: base.url), let json = await BrowserLoader.shared.rendered(u, js: VotesReader.js, seconds: 9),
            let v = try? JSONDecoder().decode(VotesReader.Result.self, from: Data(json.utf8)) {
             d.seasons = v.seasons.compactMap { s in s.value.map { Weighted(name: s.name, strength: $0) } }
             d.longevity = v.longevity; d.sillage = v.sillage; d.gender = v.gender; d.value = v.value
         }
-        if !d.hasPerformance, let img = base.shareImage, let u = URL(string: img) {
-            if let (data, _) = try? await URLSession.shared.data(from: u) {
-                let ocr = VotesReader.fromImage(data)
-                d.seasons = ocr.seasons
-                d.longevitySummary = ocr.longevity
-                d.sillageSummary = ocr.sillage
-            }
-        }
+        if !d.hasPerformance { d = await fragranticaSummary(d) }
         if d.hasPerformance { CommunityCache.set("f|" + d.url, d) }
+        return d
+    }
+
+    /// Seasons, longevity and sillage read from the site's own summary picture: one small download.
+    func fragranticaSummary(_ base: FragranticaData) async -> FragranticaData {
+        guard let img = base.shareImage, let u = URL(string: img), let (data, _) = try? await URLSession.shared.data(from: u) else { return base }
+        var d = base
+        let ocr = VotesReader.fromImage(data)
+        d.seasons = ocr.seasons
+        d.longevitySummary = ocr.longevity
+        d.sillageSummary = ocr.sillage
         return d
     }
 }

@@ -49,7 +49,7 @@ struct NotePerfumes: View {
     let name: String
     var own: [Perfume] = []
 
-    private struct Row: Identifiable { let id: String; let ref: RemoteRef; let route: Route; let tier: String? }
+    private struct Row: Identifiable { let id: String; let ref: RemoteRef; let route: Route; let tier: String?; var own: Perfume? = nil }
     @State private var scento: [ScentoRef] = []
     @State private var next: [String: String] = [:]
     @State private var web: [WebPerfume] = []
@@ -70,7 +70,7 @@ struct NotePerfumes: View {
             let t = noteId.map { id in p.top.contains(id) ? "top" : p.heart.contains(id) ? "heart" : "base" }
             guard tier == "any" || t == tier else { continue }
             let h = Catalog.shared.brandName(p)
-            add(Normal.key(p.name, h), Row(id: p.id, ref: RemoteRef(slug: "", name: p.name, house: h, family: p.accords.first?.name ?? ""), route: .perfume(p.id), tier: t))
+            add(Normal.key(p.name, h), Row(id: p.id, ref: RemoteRef(slug: "", name: p.name, house: h, family: p.accords.first?.name ?? ""), route: .perfume(p.id), tier: t, own: p))
         }
         for s in scento {
             add(Normal.key(s.name, s.house ?? ""), Row(id: "s" + s.id, ref: s.asRemote, route: .live(s.asRemote), tier: s.tier_hits?.values.first?.lowercased() ?? (tier == "any" ? nil : tier)))
@@ -93,7 +93,8 @@ struct NotePerfumes: View {
             .padding(.horizontal, 20)
             VStack(spacing: 10) {
                 ForEach(all.prefix(shown)) { r in
-                    BottleRow(ref: r.ref, route: r.route, note: tier == "any" ? r.tier.map { "\($0.capitalized) note" } : nil)
+                    let n = tier == "any" ? r.tier.map { "\($0.capitalized) note" } : nil
+                    if let p = r.own { PerfumeRow(perfume: p, trailing: n) } else { BottleRow(ref: r.ref, route: r.route, note: n) }
                 }
                 if loading || more || (!webDone && tier == "any") {
                     HStack(spacing: 8) {

@@ -56,6 +56,8 @@ enum Demo {
         case "compare": .compare
         case "top": .top
         case "web": .web(web)
+        case "khamrah": .live(RemoteRef(slug: "Khamrah", name: "Khamrah", house: "Lattafa Perfumes", family: ""))
+        case "sauvage": .live(RemoteRef(slug: "Sauvage", name: "Sauvage", house: "Dior", family: ""))
         case "live": .live(RemoteRef(slug: "Naxos", name: "Naxos", house: "Xerjoff", family: ""))
         case let s? where s.hasPrefix("p:"): Catalog.shared.perfumes.first { $0.id.contains(s.dropFirst(2)) }.map { .perfume($0.id) }
         case "perfume": Catalog.shared.perfumes.first { $0.id.hasSuffix("layton") }.map { .perfume($0.id) }

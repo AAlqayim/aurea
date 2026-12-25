@@ -70,7 +70,16 @@ enum Studio {
 
     // MARK: Mixing
 
-    private static func layer(_ name: String) -> (px: [UInt8], w: Int, h: Int)? {
+    private final class Layer { let px: [UInt8]; let w: Int; let h: Int; init(_ p: [UInt8], _ w: Int, _ h: Int) { px = p; self.w = w; self.h = h } }
+    private static let layers: NSCache<NSString, Layer> = { let c = NSCache<NSString, Layer>(); c.countLimit = 14; return c }()
+    /// Lists reuse the same few models, so decoded layers are kept for a while.
+    private static func layer(_ name: String) -> Layer? {
+        if let l = layers.object(forKey: name as NSString) { return l }
+        guard let l = decode(name) else { return nil }
+        layers.setObject(l, forKey: name as NSString)
+        return l
+    }
+    private static func decode(_ name: String) -> Layer? {
         guard let url = Bundle.main.url(forResource: name, withExtension: "webp"),
               let src = CGImageSourceCreateWithURL(url as CFURL, nil), let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
         let w = cg.width, h = cg.height
@@ -83,7 +92,7 @@ enum Studio {
             ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
             return true
         }
-        return ok ? (px, w, h) : nil
+        return ok ? Layer(px, w, h) : nil
     }
 
     private static func compose(_ l: Look, _ i: Int) -> UIImage? {
