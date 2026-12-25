@@ -84,7 +84,7 @@ enum Recognise {
     static func comparedTo(_ name: String, _ house: String) async -> SearchHit? {
         let key = "compared|" + Normal.key(name, house)
         var w = CommunityCache.get(key, WebPerfume.self, maxAge: 60 * 24 * 3600)
-        let n = Normal.words(name).split(separator: " ").filter { !["eau", "de", "parfum", "edp", "edt", "perfume"].contains($0) }.joined(separator: " ")
+        let n = [" eau de parfum", " eau de toilette", " edp", " edt", " perfume"].reduce(Normal.words(name)) { $0.replacingOccurrences(of: $1, with: "") }
         if let k = wellKnown.first(where: { $0.0 == n && words(house).contains($0.1) }) { w = WebPerfume(name: k.2, house: k.3) }
         if w == nil {
             let own = Set(telling(name) + telling(house))
