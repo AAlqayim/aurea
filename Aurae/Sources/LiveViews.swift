@@ -225,6 +225,7 @@ struct LivePerfumeView: View {
             ShelfButtons(perfumeId: userId)
             LikeRating(perfumeId: userId)
             TasteMatchCard(id: userId)
+            if let f = FactsStore.shared.facts(userId) { ComparedTo(name: f.name, house: f.house) }
         }
         .padding(.horizontal, 20)
         .appearIn()

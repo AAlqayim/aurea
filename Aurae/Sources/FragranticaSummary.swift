@@ -679,6 +679,7 @@ struct WebPerfumeView: View {
                     ShelfButtons(perfumeId: perfume.asRemote.id)
                     LikeRating(perfumeId: perfume.asRemote.id)
                     TasteMatchCard(id: perfume.asRemote.id)
+                    ComparedTo(name: displayName, house: perfume.house)
                 }
                 .padding(.horizontal, 20)
 

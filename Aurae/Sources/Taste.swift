@@ -212,7 +212,8 @@ struct Taste {
         var t = Taste()
         var sums: (a: [String: Double], n: [String: Double]) = ([:], [:]), weights = sums
         for (id, e) in store.data where id != excluding {
-            guard let o = opinion(e), let f = FactsStore.shared.facts(id), f.isUseful else { continue }
+            guard var o = opinion(e), let f = FactsStore.shared.facts(id), f.isUseful else { continue }
+            if e.copy == true { o.counts *= 0.7 }      // a copy only roughly smells like the notes listed
             t.evidence += 1
             t.samples.append(Sample(name: f.name, stars: e.rating, liking: o.liking, counts: o.counts, smell: Smell(f)))
             for a in f.accords.prefix(8) {

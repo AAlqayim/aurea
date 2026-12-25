@@ -134,6 +134,7 @@ private struct ShelfRow: View {
                         if rating > 0 {
                             StarsLine(value: rating, size: 10)
                         }
+                        if store.isCopy(item.id) { Text("Copy").font(Theme.label(12)).foregroundStyle(Theme.muted) }
                         if worn > 0 { Text("Worn \(worn)\u{00D7}").font(Theme.label(12)).foregroundStyle(Theme.muted) }
                     }
                 }

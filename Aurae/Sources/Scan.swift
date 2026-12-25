@@ -33,16 +33,80 @@ enum Recognise {
         words(s).filter { !noise.contains($0) && !($0.first?.isNumber == true && ($0.hasSuffix("ml") || $0.hasSuffix("oz"))) && !($0.count >= 6 && $0.allSatisfy(\.isNumber)) }
     }
 
-    private static func same(_ a: String, _ b: String) -> Bool { a == b || Normal.oneLetterApart(a, b) }
+    /// Copies often misspell the name ("Savage", "Suavage") and cameras misread letters, so labels get more slack than shop listings.
+    private static func same(_ a: String, _ b: String, loose: Bool = false) -> Bool {
+        if a == b || Normal.oneLetterApart(a, b) { return true }
+        guard loose, min(a.count, b.count) >= 5, abs(a.count - b.count) <= 2 else { return false }
+        return distance(Array(a), Array(b)) <= (min(a.count, b.count) >= 8 ? 2 : 1)
+    }
+    /// Letters to change, add, drop or swap.
+    private static func distance(_ a: [Character], _ b: [Character]) -> Int {
+        var d = Array(repeating: Array(repeating: 0, count: b.count + 1), count: a.count + 1)
+        for i in 0...a.count { d[i][0] = i }
+        for j in 0...b.count { d[0][j] = j }
+        for i in 1...a.count { for j in 1...b.count {
+            d[i][j] = min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] == b[j-1] ? 0 : 1))
+            if i > 1, j > 1, a[i-1] == b[j-2], a[i-2] == b[j-1] { d[i][j] = min(d[i][j], d[i-2][j-2] + 1) }
+        } }
+        return d[a.count][b.count]
+    }
+
+    /// What follows "inspired by" and the like: the original a copy is modelled on.
+    private static let nods = "(?:inspired by|inspiration of|inspired from|impression of|our version of|version of|alternative to|alternative for|dupe of|dupe for|clone of|copy of|similar to|smells like|compare to|reminiscent of)"
+    static func originals(in text: String) -> [String] {
+        let s = text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        guard let r = try? NSRegularExpression(pattern: nods + "[: ]+([^.;|()!?\\n]{3,60})", options: .caseInsensitive) else { return [] }
+        return r.matches(in: s, range: NSRange(s.startIndex..., in: s)).compactMap { Range($0.range(at: 1), in: s).map { String(s[$0]) } }
+    }
+
+    /// Houses that mostly make perfumes modelled on famous ones, where the comparison is worth showing.
+    private static let inspired: Set<String> = ["lattafa", "alhambra", "armaf", "afnan", "zaafaran", "zimaya", "emper", "khadlaj", "riiffs", "nusuk", "milestone", "rasasi", "haramain", "grandeur", "asdaaf", "volare", "dossier", "oakcha", "rayhaan", "bharara", "ajyad", "vurv", "fragrance", "avenue", "corner", "broca", "orchid", "smart", "rehab", "wataniah", "dua", "alt", "zara"]
+    static func isInspiredHouse(_ house: String) -> Bool {
+        let w = Set(words(house))
+        for (a, b) in [("fragrance", "world"), ("french", "avenue"), ("paris", "corner"), ("rue", "broca"), ("gulf", "orchid"), ("smart", "collection"), ("al", "rehab")] where w.contains(a) && w.contains(b) { return true }
+        return !w.isDisjoint(with: inspired.subtracting(["fragrance", "avenue", "corner", "broca", "orchid", "smart"]))
+    }
+
+    /// The famous perfume shops and reviewers most often compare this one to. Needs at least two of them to agree.
+    @MainActor
+    static func comparedTo(_ name: String, _ house: String) async -> SearchHit? {
+        let key = "compared|" + Normal.key(name, house)
+        var w = CommunityCache.get(key, WebPerfume.self, maxAge: 60 * 24 * 3600)
+        if w == nil {
+            let own = Set(telling(name) + telling(house))
+            let said = originals(in: await CommunityService.shared.talk(about: "\(name) \(house) perfume inspired by"))
+                .filter { !telling($0).isEmpty && !Set(telling($0)).isSubset(of: own) }
+            guard said.count >= 2 else { return nil }
+            var counts: [String: Int] = [:]
+            for t in said { for x in Set(telling(t)) where !own.contains(x) { counts[x, default: 0] += 1 } }
+            let popular = said.map { t in telling(t).filter { (counts[$0] ?? 0) >= 2 } }.filter { !$0.isEmpty }
+                .max { a, b in a.prefix(5).reduce(0) { $0 + (counts[$1] ?? 0) } < b.prefix(5).reduce(0) { $0 + (counts[$1] ?? 0) } }
+            guard let popular else { return nil }
+            let q = typed(popular.prefix(5))
+            let found = await perfumes(from: [q] + said, queries: [q, typed(popular.prefix(3))], strict: false, loose: false)
+            func votes(_ h: SearchHit) -> Int { said.filter { score(h.name, h.house, in: $0, strict: false) != nil }.count }
+            let best = found.filter { !isInspiredHouse($0.house) && Normal.match($0.name, $0.house, want: name, house) < Normal.accept }
+                .map { ($0, votes($0)) }.filter { $0.1 >= 2 }.max { $0.1 < $1.1 }
+            guard let best else { return nil }
+            w = best.0.web ?? WebPerfume(name: best.0.name, house: best.0.house)
+            CommunityCache.set(key, w!)
+        }
+        guard let w else { return nil }
+        if let p = Catalog.shared.perfumes.first(where: { Normal.match($0.name, Catalog.shared.brandName($0), want: w.name, w.house) >= Normal.certain }) {
+            return SearchHit(id: w.id, name: p.name, house: Catalog.shared.brandName(p), local: p)
+        }
+        return SearchHit(id: w.id, name: w.name, house: w.house, web: w)
+    }
 
     /// How well a perfume fits some text. Every word of its name must be there; words left over count against it.
-    static func score(_ name: String, _ house: String, in text: String, strict: Bool) -> (points: Int, exact: Bool)? {
+    static func score(_ name: String, _ house: String, in text: String, strict: Bool, loose: Bool = false) -> (points: Int, exact: Bool)? {
+        func same(_ a: String, _ b: String) -> Bool { Self.same(a, b, loose: loose) }
         let t = words(text), h = Set(telling(house))
         var n = telling(name).filter { !h.contains($0) }
         if n.isEmpty { n = telling(name) }
         if n.isEmpty { n = words(name) }
         guard !n.isEmpty, n.allSatisfy({ w in t.contains { same($0, w) } }) else { return nil }
-        var s = min(n.count, 4) * 10
+        var s = min(n.count, 4) * 10 - n.filter { !t.contains($0) }.count      // a perfect spelling beats a near one
         let houseSeen = h.contains { w in t.contains { same($0, w) } }
         s += houseSeen ? 8 : -5
         let left = Set(telling(text)).filter { w in !w.allSatisfy(\.isNumber) && !n.contains { same($0, w) } && !h.contains(w) }
@@ -58,12 +122,12 @@ enum Recognise {
 
     /// Perfumes that fit any of the texts, best first. The first text is the cleanest: a perfume that accounts for all of it ends the search.
     @MainActor
-    static func perfumes(from texts: [String], queries: [String], strict: Bool, store: UserStore) async -> [SearchHit] {
+    static func perfumes(from texts: [String], queries: [String], strict: Bool, loose: Bool) async -> [SearchHit] {
         var found: [String: (hit: SearchHit, score: Int)] = [:]
         var exact = false
         func consider(_ hit: SearchHit) {
-            if let first = texts.first, score(hit.name, hit.house, in: first, strict: true)?.exact == true { exact = true }
-            let marks = texts.compactMap { score(hit.name, hit.house, in: $0, strict: strict)?.points }
+            if let first = texts.first, score(hit.name, hit.house, in: first, strict: true, loose: loose)?.exact == true { exact = true }
+            let marks = texts.compactMap { score(hit.name, hit.house, in: $0, strict: strict, loose: loose)?.points }
             guard let best = marks.max() else { return }
             let total = best + min(marks.count, 4) + (hit.local != nil ? 1 : 0)
             // The same perfume from two places is one answer; Aurae's own page comes first.
@@ -96,10 +160,21 @@ enum Recognise {
                 try? await Task.sleep(for: .milliseconds(80))
             }
             web.cancel(); live.cancel()
+            // A misspelled name finds nothing by exact words; the site's own search forgives spelling.
+            if loose, !exact, (found.values.map(\.score).max() ?? 0) < 17 { add(await CommunityService.shared.fragranticaSiteSearch(q)) }
             if Task.isCancelled { return [] }
             if (found.values.map(\.score).max() ?? 0) >= 17 { break }
         }
         return found.values.filter { $0.score >= 5 }.sorted { ($0.score, $1.hit.name) > ($1.score, $0.hit.name) }.prefix(8).map(\.hit)
+    }
+
+    /// The name as printed, when it is close to the perfume's name but not the same.
+    static func oddSpelling(of hit: SearchHit, in lines: [String]) -> String? {
+        let t = lines.flatMap(words)
+        for w in telling(hit.name) where w.count >= 5 && !t.contains(w) {
+            if let odd = t.first(where: { same($0, w, loose: true) }) { return odd.capitalized }
+        }
+        return nil
     }
 
     // MARK: Barcodes
@@ -111,26 +186,32 @@ enum Recognise {
     }
 
     private static let store = "aurae.barcodes"
-    /// Barcodes you have already matched open at once, without the internet.
-    static func remembered(_ code: String) -> WebPerfume? {
-        guard let d = UserDefaults.standard.data(forKey: store), let m = try? JSONDecoder().decode([String: WebPerfume].self, from: d) else { return nil }
-        return m[code]
+    private static func memory() -> [String: [WebPerfume]] {
+        guard let d = UserDefaults.standard.data(forKey: store) else { return [:] }
+        if let m = try? JSONDecoder().decode([String: [WebPerfume]].self, from: d) { return m }
+        return ((try? JSONDecoder().decode([String: WebPerfume].self, from: d)) ?? [:]).mapValues { [$0] }      // saved by 2.3
     }
+    /// Barcodes you have already matched open at once, without the internet. Copies can share one barcode, so each keeps a few.
+    static func remembered(_ code: String) -> [WebPerfume] { memory()[code] ?? [] }
     static func remember(_ code: String, _ hit: SearchHit) {
         guard !Demo.isOn else { return }
-        var m = UserDefaults.standard.data(forKey: store).flatMap { try? JSONDecoder().decode([String: WebPerfume].self, from: $0) } ?? [:]
-        m[code] = hit.web ?? WebPerfume(name: hit.name, house: hit.house)
+        var m = memory()
+        let w = hit.web ?? WebPerfume(name: hit.name, house: hit.house)
+        m[code] = Array(([w] + (m[code] ?? []).filter { $0.id != w.id }).prefix(6))
         if let d = try? JSONEncoder().encode(m) { UserDefaults.standard.set(d, forKey: store) }
     }
 
     @MainActor
     static func perfumes(barcode raw: String, store: UserStore) async -> [SearchHit] {
         let code = raw.count == 13 && raw.hasPrefix("0") ? String(raw.dropFirst()) : raw
-        if let w = remembered(code) {
-            if let p = Catalog.shared.perfumes.first(where: { Normal.match($0.name, Catalog.shared.brandName($0), want: w.name, w.house) >= Normal.certain }) {
-                return [SearchHit(id: w.id, name: p.name, house: Catalog.shared.brandName(p), local: p)]
+        let known = remembered(code)
+        if !known.isEmpty {
+            return known.map { w in
+                if let p = Catalog.shared.perfumes.first(where: { Normal.match($0.name, Catalog.shared.brandName($0), want: w.name, w.house) >= Normal.certain }) {
+                    return SearchHit(id: w.id, name: p.name, house: Catalog.shared.brandName(p), local: p)
+                }
+                return SearchHit(id: w.id, name: w.name, house: w.house, web: w)
             }
-            return [SearchHit(id: w.id, name: w.name, house: w.house, web: w)]
         }
         let titles = await BarcodeNames.titles(code)
         Demo.log("barcode \(code) titles \(titles.count): \(titles.prefix(4).joined(separator: " | "))")
@@ -147,7 +228,7 @@ enum Recognise {
         var seen = Set<String>()
         let agreedText = typed(agreed)
         var r = await perfumes(from: [agreedText + (titles.contains { $0.localizedCaseInsensitiveContains("eau de toilette") || $0.localizedCaseInsensitiveContains("edt") } ? " eau de toilette" : "")] + titles,
-                              queries: queries.filter { seen.insert($0).inserted }, strict: true, store: store)
+                              queries: queries.filter { seen.insert($0).inserted }, strict: true, loose: false)
         // Only a sister perfume was found: offer the one the shops name, and let its page look for the rest.
         if let near = r.first, !r.contains(where: { score($0.name, $0.house, in: agreedText, strict: true)?.exact == true }) {
             let house = Set(telling(near.house)), own = agreed.filter { !house.contains($0) }
@@ -184,7 +265,13 @@ enum Recognise {
     }
 
     @MainActor
-    static func perfumes(label lines: [String], store: UserStore) async -> [SearchHit] {
+    static func perfumes(label all: [String], store: UserStore) async -> [SearchHit] {
+        // "Inspired by Aventus": everything else on the box is the copy's own wording, so look for that perfume.
+        if let o = originals(in: all.joined(separator: " ")).first {
+            let r = await perfumes(from: [o], queries: [typed(telling(o).prefix(5))], strict: false, loose: true)
+            if !r.isEmpty { return r }
+        }
+        let lines = all
         let useful = lines.map { typed(telling($0)) }.filter { $0.count >= 2 }.prefix(6)
         guard let a = useful.first else { return [] }
         let rest = useful.dropFirst()
@@ -193,7 +280,7 @@ enum Recognise {
         if let c = rest.dropFirst().first { queries.append(a + " " + c) }
         queries.append(a)
         if let b = rest.first { queries.append(b) }
-        return await perfumes(from: [useful.prefix(4).joined(separator: " "), lines.joined(separator: " ")], queries: queries, strict: false, store: store)
+        return await perfumes(from: [useful.prefix(4).joined(separator: " "), lines.joined(separator: " ")], queries: queries, strict: false, loose: true)
     }
 }
 
@@ -249,6 +336,18 @@ enum BarcodeNames {
 }
 
 extension CommunityService {
+    /// The text of a web search's results, to see what people compare a perfume to.
+    func talk(about q: String) async -> String {
+        guard let e = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return "" }
+        async let a = page("https://html.duckduckgo.com/html/?q=\(e)")
+        async let b = page("https://www.bing.com/search?setlang=en&count=20&q=\(e)")
+        return await a + " | " + b
+    }
+    private func page(_ address: String) async -> String {
+        guard let u = URL(string: address), let h = try? await html(u, allowBrowser: false) else { return "" }
+        // Result titles and snippets are separate blocks; keep them apart so one doesn't run into the next.
+        return Parse.text(h.replacingOccurrences(of: "</(?:a|h2|p|li|div)>", with: " | ", options: .regularExpression))
+    }
     /// Titles of the pages a web search returns for a barcode number.
     func listings(barcode: String) async -> [String] {
         async let a = resultTitles("https://html.duckduckgo.com/html/?q=\(barcode)", #/<a[^>]*class="[^"]*result__a[^"]*"[^>]*>([\s\S]{1,400}?)<\/a>/#)
@@ -286,13 +385,24 @@ final class ScanModel {
     /// A barcode nobody lists, waiting for its perfume to be picked by name.
     var unknownCode: String?
     private(set) var code: String?
+    /// What the box adds to the answer: a clash with the barcode, or an odd spelling.
+    var note: String?
+    /// What the barcode said, while its box is being checked.
+    private(set) var claimed: SearchHit?
+    var fromBarcode = false
     @ObservationIgnored weak var scanner: DataScannerViewController?
     @ObservationIgnored private var job: Task<Void, Never>?
 
-    func reset() { job?.cancel(); hits = []; code = nil; withAnimation(Theme.spring) { phase = .ready } }
+    func reset() { job?.cancel(); hits = []; code = nil; claimed = nil; note = nil; fromBarcode = false; withAnimation(Theme.spring) { phase = .ready } }
+
+    /// The barcode gave an answer; now see whether the name on the box agrees.
+    func checkBox() {
+        claimed = hits.first; hits = []; note = nil; fromBarcode = false
+        withAnimation(Theme.spring) { phase = .ready }
+    }
 
     func saw(barcode c: String, store: UserStore) {
-        guard phase == .ready, Recognise.isValid(c), c != unknownCode else { return }
+        guard phase == .ready, claimed == nil, Recognise.isValid(c), c != unknownCode else { return }
         lookUp(c, store: store)
     }
 
@@ -304,6 +414,7 @@ final class ScanModel {
             let r = await Recognise.perfumes(barcode: c, store: store)
             guard !Task.isCancelled else { return }
             if r.isEmpty { unknownCode = c }
+            note = nil; fromBarcode = !r.isEmpty
             show(r, otherwise: "No shop lists this barcode. Turn the box to its name and tap the button, and Aurae will know this barcode next time.")
         }
     }
@@ -328,20 +439,45 @@ final class ScanModel {
         let s = await Recognise.read(photo)
         Demo.log("read codes \(s.codes) lines \(s.lines.prefix(6))")
         guard !Task.isCancelled else { return }
-        if let c = s.codes.first(where: { $0 != unknownCode }) {
+        // Read both: on copies the barcode is often borrowed from another perfume, so the name on the box decides.
+        async let named = Recognise.perfumes(label: s.lines, store: store)
+        if claimed == nil, let c = s.codes.first(where: { $0 != unknownCode }) {
             let r = await Recognise.perfumes(barcode: c, store: store)
             guard !Task.isCancelled else { return }
-            if !r.isEmpty { code = c; show(r, otherwise: ""); return }
-            unknownCode = c
+            if let f = r.first { code = c; claimed = f } else { unknownCode = c }
         }
-        let r = await Recognise.perfumes(label: s.lines, store: store)
+        var r = await named
         guard !Task.isCancelled else { return }
+        note = nil; fromBarcode = false
+        if let c = claimed {
+            if let n = r.first {
+                if Normal.match(n.name, n.house, want: c.name, c.house) >= Normal.accept {
+                    note = "The name and the barcode agree. Good copies match on both, so this doesn't prove it's an original."
+                } else {
+                    note = "The box says \(n.name), but its barcode belongs to \(c.name). Copies often borrow a barcode, so Aurae went with the box."
+                    if !r.contains(where: { $0.id == c.id }) { r.append(c) }
+                }
+            } else { r = [c]; note = "Only the barcode could be read. Check that the name matches your box." }
+        }
+        if note == nil || note!.hasPrefix("The name"), let n = r.first, let odd = Recognise.oddSpelling(of: n, in: s.lines) {
+            note = "The box seems to say \u{201C}\(odd)\u{201D}. That can mean a copy, or just a letter the camera misread."
+        }
+        claimed = nil
         show(r, otherwise: s.lines.isEmpty ? "No lettering could be read. Move closer and keep the name in the frame."
                                            : "Read \u{201C}\(s.lines.prefix(2).joined(separator: " "))\u{201D}, but no perfume matches it. Try the name and house together in the frame.")
     }
 
     private func show(_ r: [SearchHit], otherwise: String) {
         withAnimation(Theme.spring) { hits = r; phase = r.isEmpty ? .nothing(otherwise) : .found }
+    }
+
+    /// The perfume a copy is modelled on, looked up once the answer is on screen.
+    var original: SearchHit?
+    func findOriginal() async {
+        original = nil
+        guard let h = hits.first, Recognise.isInspiredHouse(h.house) else { return }
+        let o = await Recognise.comparedTo(h.name, h.house)
+        if hits.first?.id == h.id { withAnimation(Theme.spring) { original = o } }
     }
 
     /// You opened or shelved it, so the barcode is confirmed.
@@ -360,6 +496,8 @@ struct ScanView: View {
     @State private var photo: PhotosPickerItem?
     @State private var typing = false
     @State private var typed = ""
+    /// Remembers your last answer, so scanning a row of copies doesn't mean choosing each time.
+    @AppStorage("aurae.scan.copy") private var copy = false
 
     private var cameraWorks: Bool { allowed == true && DataScannerViewController.isSupported }
 
@@ -435,7 +573,7 @@ struct ScanView: View {
         switch model.phase {
         case .ready:
             VStack(spacing: 16) {
-                Text(model.unknownCode == nil ? "Point at the barcode, or frame the name on the box or bottle and tap the button."
+                Text(model.unknownCode == nil && model.claimed == nil ? "Point at the barcode, or frame the name on the box or bottle and tap the button."
                                               : "Now frame the name on the box and tap the button.")
                     .font(Theme.label(14)).foregroundStyle(Theme.cream.opacity(0.85)).multilineTextAlignment(.center).padding(.horizontal, 24)
                 HStack {
@@ -490,13 +628,30 @@ struct ScanView: View {
                 }
                 Spacer(minLength: 0)
             }
+            if let n = model.note { Text(n).font(Theme.label(13)).foregroundStyle(Theme.cream.opacity(0.8)).fixedSize(horizontal: false, vertical: true) }
+            if let o = model.original {
+                Button { onOpen(o.route); dismiss() } label: {
+                    HStack(spacing: 6) {
+                        Text("Often compared to \(o.name), \(o.house)").lineLimit(2).multilineTextAlignment(.leading)
+                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                    }
+                    .font(Theme.label(14)).foregroundStyle(Theme.gold)
+                }
+                .buttonStyle(.plain).transition(.opacity)
+            }
+            OriginalOrCopy(copy: Binding(get: { store.isOn(.have, id) ? store.isCopy(id) : copy }, set: { v in
+                withAnimation(Theme.spring) { copy = v; if store.isOn(.have, id) { store.setCopy(v, id) } }
+            }))
             HStack(spacing: 10) {
                 ForEach([Shelf.have, .want]) { shelf in
                     let on = store.isOn(shelf, id)
                     Button {
                         let i = store.id(for: hit)
                         model.confirm(hit)
-                        withAnimation(Theme.bouncy) { store.toggle(shelf, i) }
+                        withAnimation(Theme.bouncy) {
+                            store.toggle(shelf, i)
+                            if shelf == .have, store.isOn(.have, i) { store.setCopy(copy, i) }
+                        }
                     } label: {
                         Label(on ? "On your shelf" : (shelf == .have ? "I have it" : "I want it"), systemImage: on ? "checkmark" : (shelf == .have ? "checkmark.seal" : "heart"))
                             .font(Theme.label(14, .medium)).foregroundStyle(on ? Theme.gold : Theme.cream).lineLimit(1).minimumScaleFactor(0.8)
@@ -521,9 +676,16 @@ struct ScanView: View {
                     }
                 }
             }
-            Button("Scan another") { model.reset() }.font(Theme.label(14)).foregroundStyle(Theme.gold).frame(maxWidth: .infinity)
+            HStack {
+                if model.fromBarcode && cameraWorks {
+                    Button("Check the box name") { model.checkBox() }.frame(maxWidth: .infinity)
+                }
+                Button("Scan another") { model.reset() }.frame(maxWidth: .infinity)
+            }
+            .font(Theme.label(14)).foregroundStyle(Theme.gold)
         }
         .padding(18).background(card)
+        .task(id: hit.id) { await model.findOriginal() }
     }
 
     private var card: some View {
@@ -545,35 +707,87 @@ struct ScanView: View {
     /// Automated check: real barcodes and a drawn label, since a simulator has no camera.
     private func demo() async {
         guard Demo.screen == "scan" else { return }
-        for c in ["3348901250146", "6290362342373", "3348901250147"] {
-            let r = Recognise.isValid(c) ? await Recognise.perfumes(barcode: c, store: store) : []
-            Demo.log("scan \(c) valid \(Recognise.isValid(c)) -> \(r.prefix(4).map { $0.name + " / " + $0.house })")
-        }
-        let label = UIGraphicsImageRenderer(size: CGSize(width: 900, height: 1200)).image { c in
-            UIColor(white: 0.1, alpha: 1).setFill(); c.fill(CGRect(x: 0, y: 0, width: 900, height: 1200))
-            func put(_ s: String, _ size: CGFloat, _ y: CGFloat) {
-                (s as NSString).draw(at: CGPoint(x: 90, y: y), withAttributes: [.font: UIFont(name: "Georgia", size: size)!, .foregroundColor: UIColor.white])
+        func drawn(_ rows: [(String, CGFloat)]) -> UIImage {
+            UIGraphicsImageRenderer(size: CGSize(width: 1000, height: 1200)).image { c in
+                UIColor(white: 0.1, alpha: 1).setFill(); c.fill(CGRect(x: 0, y: 0, width: 1000, height: 1200))
+                var y: CGFloat = 200
+                for (t, size) in rows {
+                    (t as NSString).draw(at: CGPoint(x: 80, y: y), withAttributes: [.font: UIFont(name: "Georgia", size: size)!, .foregroundColor: UIColor.white])
+                    y += size * 1.7
+                }
             }
-            put("SAUVAGE", 130, 300); put("Dior", 90, 520); put("ELIXIR", 70, 700); put("60 ml 2.0 fl.oz.", 34, 980)
         }
-        let s = await Recognise.read(label)
-        let r = await Recognise.perfumes(label: s.lines, store: store)
-        Demo.log("label \(s.lines) -> \(r.prefix(4).map { $0.name + " / " + $0.house })")
-        // Your two Sauvages, rated low, must not drag unrelated perfumes down.
-        let mine = UserStore()
-        func rate(_ k: String, _ v: Double) { if let p = Catalog.shared.perfumes.first(where: { $0.id.contains(k) }) { mine.setRating(v, p.id, toggles: false) } }
-        func average() -> String {
-            let t = Taste.learn(from: mine), all = Catalog.shared.perfumes.compactMap { p in FactsStore.shared.facts(p.id).flatMap { t.match($0) }?.percent }
-            let few = ["bleu-de", "oud-wood", "khamrah", "aventus"].map { k in "\(k) " + (Catalog.shared.perfumes.first { $0.id.contains(k) }.flatMap { FactsStore.shared.facts($0.id) }.flatMap { t.match($0) }.map { "\($0.percent)" } ?? "-") }
-            return "average \(all.reduce(0, +) / max(1, all.count)) " + few.joined(separator: ", ")
+        for rows in [[("SAUVAGE", 130), ("Dior", 90), ("ELIXIR", 70), ("60 ml 2.0 fl.oz.", 34)], [("SUAVAGE", 130), ("Dior", 90), ("Eau de Parfum", 40)],
+                     [("Smart Collection", 80), ("No. 214", 60), ("Inspired by Creed Aventus", 50)], [("CLUB DE NUIT", 100), ("INTENSE MAN", 80), ("ARMAF", 70)]] as [[(String, CGFloat)]] {
+            let s = await Recognise.read(drawn(rows)), r = await Recognise.perfumes(label: s.lines, store: store)
+            Demo.log("label \(s.lines) -> \(r.prefix(4).map { $0.name + " / " + $0.house }) odd \(r.first.flatMap { Recognise.oddSpelling(of: $0, in: s.lines) } ?? "-")")
         }
-        rate("1-million", 4); rate("y-edp", 4); rate("silver-mountain", 4); Demo.log("taste without Sauvage: " + average())
-        rate("dior-sauvage", 2); Demo.log("taste with Sauvage 2 stars: " + average())
-        rate("dior-sauvage", 2.5); Demo.log("taste with Sauvage 2.5 stars: " + average())
-        rate("dior-sauvage", 5); Demo.log("taste with Sauvage 5 stars: " + average())
+        for (n, h) in [("Khamrah", "Lattafa"), ("Club de Nuit Intense Man", "Armaf"), ("Jean Lowe Immortel", "Maison Alhambra"), ("9 PM", "Afnan"), ("Sauvage", "Dior")] {
+            let o = Recognise.isInspiredHouse(h) ? await Recognise.comparedTo(n, h) : nil
+            Demo.log("compared \(n) / \(h) -> \(o.map { $0.name + " / " + $0.house } ?? "none")")
+        }
+        for c in ["3348901250146", "6290362342373"] {
+            Demo.log("scan \(c) -> \(await Recognise.perfumes(barcode: c, store: store).prefix(4).map { $0.name + " / " + $0.house })")
+        }
         model.lookUp("6291108737194", store: store)
         while case .working = model.phase { try? await Task.sleep(for: .milliseconds(200)) }
+        model.note = "The box says Khamrah, but its barcode belongs to Khamrah Qahwa. Copies often borrow a barcode, so Aurae went with the box."
         Demo.log("scan 6291108737194 -> \(model.hits.prefix(4).map { $0.name + " / " + $0.house })")
+    }
+}
+
+/// Whether the bottle you own is the real thing. Only you can say: a scan can't prove it.
+struct OriginalOrCopy: View {
+    @Binding var copy: Bool
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("Mine is").font(Theme.label(14)).foregroundStyle(Theme.muted)
+            HStack(spacing: 0) {
+                ForEach([false, true], id: \.self) { v in
+                    Button { copy = v } label: {
+                        Text(v ? "a copy" : "original").font(Theme.label(14, .medium)).foregroundStyle(copy == v ? Theme.ink : Theme.cream.opacity(0.8))
+                            .frame(maxWidth: .infinity).frame(height: 34)
+                            .background { if copy == v { Capsule().fill(Theme.gold) } }
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain).accessibilityAddTraits(copy == v ? .isSelected : [])
+                }
+            }
+            .padding(3).overlay(Capsule().strokeBorder(Theme.cream.opacity(0.14)))
+        }
+        .sensoryFeedback(.selection, trigger: copy)
+    }
+}
+
+/// On perfumes from houses that model theirs on famous ones: which one people compare it to.
+struct ComparedTo: View {
+    let name: String
+    let house: String
+    @State private var hit: SearchHit?
+    var body: some View {
+        Group {
+            if let hit {
+                NavigationLink(value: hit.route) {
+                    HStack(spacing: 14) {
+                        FlaconView(liquid: hit.liquid, title: hit.name, subtitle: hit.house, animated: false, cap: hit.palette?.cap).frame(width: 40, height: 58)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Often compared to").font(Theme.label(13)).foregroundStyle(Theme.muted)
+                            Text(hit.name).font(Theme.display(19)).foregroundStyle(Theme.cream).lineLimit(1)
+                            Text(hit.house).font(Theme.label(13)).foregroundStyle(Theme.muted).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.muted)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressableStyle(scale: 0.98)).transition(.opacity)
+            }
+        }
+        .task(id: name) {
+            guard hit == nil, Recognise.isInspiredHouse(house) else { return }
+            let h = await Recognise.comparedTo(name, house)
+            withAnimation(.smooth) { hit = h }
+        }
     }
 }
 

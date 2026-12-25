@@ -452,6 +452,8 @@ struct ShelfButtons: View {
                 .buttonStyle(PressableStyle(scale: 0.97))
                 .sensoryFeedback(.success, trigger: worn)
                 .transition(.move(edge: .top).combined(with: .opacity))
+                OriginalOrCopy(copy: Binding(get: { store.isCopy(perfumeId) }, set: { v in withAnimation(Theme.spring) { store.setCopy(v, perfumeId) } }))
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .animation(Theme.spring, value: owned)

@@ -24,6 +24,7 @@ struct PerfumeDetailView: View {
                 ShelfButtons(perfumeId: p.id).padding(.horizontal, 20).appearIn(0.1)
                 ratingCard(p).padding(.horizontal, 20).appearIn(0.14)
                 TasteMatchCard(id: p.id).padding(.horizontal, 20).appearIn(0.16)
+                ComparedTo(name: p.name, house: Catalog.shared.brandName(p)).padding(.horizontal, 20)
 
                 ScentProfile(accords: p.accords.map { Weighted(name: $0.name.lowercased(), strength: Double($0.strength)) },
                              top: names(p.top), heart: names(p.heart), base: names(p.base))

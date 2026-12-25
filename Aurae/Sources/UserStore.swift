@@ -117,6 +117,8 @@ struct PerfumeUserData: Codable, Hashable {
     var rating: Double = 0
     var votes: [VoteKind: Int] = [:]
     var wear: Set<WearTime> = []
+    /// True when the bottle you own is a copy. Optional so older saves still open.
+    var copy: Bool?
 }
 
 @Observable
@@ -250,6 +252,15 @@ final class UserStore {
         var e = entry(id)
         if !toggles, e.rating == value { return }
         e.rating = (e.rating == value) ? 0 : value
+        data[id] = e
+        save()
+    }
+
+    func isCopy(_ id: String) -> Bool { entry(id).copy == true }
+    func setCopy(_ on: Bool, _ id: String) {
+        var e = entry(id)
+        guard (e.copy == true) != on else { return }
+        e.copy = on
         data[id] = e
         save()
     }
