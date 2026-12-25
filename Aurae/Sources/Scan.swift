@@ -52,7 +52,7 @@ enum Recognise {
     }
 
     /// What follows "inspired by" and the like: the original a copy is modelled on.
-    private static let nods = "(?:inspired by|inspiration of|inspired from|impression of|our version of|version of|alternative to|alternative for|dupe of|dupe for|clone of|copy of|similar to|smells like|compare to|reminiscent of)"
+    private static let nods = "(?:inspired by|inspiration of|inspired from|impression of|our version of|version of|alternative to|alternative for|dupe of|dupe for|clone of|copy of|similar to|smells like|compared? to|reminiscent of|reminds (?:me|you|us) of|twin of|versus|vs\\.?)"
     static func originals(in text: String) -> [String] {
         let s = text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         guard let r = try? NSRegularExpression(pattern: nods + "[: ]+([^.;|()!?\\n]{3,60})", options: .caseInsensitive) else { return [] }
@@ -74,8 +74,29 @@ enum Recognise {
         var w = CommunityCache.get(key, WebPerfume.self, maxAge: 60 * 24 * 3600)
         if w == nil {
             let own = Set(telling(name) + telling(house))
-            let said = originals(in: await CommunityService.shared.talk(about: "\(name) \(house) perfume inspired by"))
-                .filter { !telling($0).isEmpty && !Set(telling($0)).isSubset(of: own) }
+            async let one = CommunityService.shared.talk(about: "\(name) \(house) inspired by which perfume")
+            async let two = CommunityService.shared.talk(about: "\(name) \(house) dupe of")
+            let text = await one + " | " + two
+            // First, the well-known perfumes named beside it: several results naming the same one settle it.
+            let pieces = Set(text.components(separatedBy: " | ").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { $0.count > 12 })
+            var named: [(Perfume, Int)] = []
+            for p in Catalog.shared.perfumes {
+                let h = Catalog.shared.brandName(p), n = telling(p.name)
+                guard !isInspiredHouse(h), Normal.match(p.name, h, want: name, house) < Normal.accept, !Set(n).isSubset(of: own) else { continue }
+                let hits = pieces.filter { t in
+                    guard let s = score(p.name, h, in: t, strict: false) else { return false }
+                    return n.count >= 2 || s.points >= 14      // one-word names need their house beside them
+                }.count
+                if hits >= 3 { named.append((p, hits)) }
+            }
+            named.sort { $0.1 > $1.1 }
+            Demo.log("talk \(name): \(text.count) letters, \(pieces.count) pieces, named \(named.prefix(3).map { "\($0.0.name) \($0.1)" }), said \(originals(in: text).prefix(8))")
+            if let top = named.first, named.count == 1 || top.1 >= named[1].1 * 2 {
+                let w = WebPerfume(name: top.0.name, house: Catalog.shared.brandName(top.0))
+                CommunityCache.set(key, w)
+                return SearchHit(id: w.id, name: w.name, house: w.house, local: top.0)
+            }
+            let said = originals(in: text).filter { !telling($0).isEmpty && !Set(telling($0)).isSubset(of: own) }
             guard said.count >= 2 else { return nil }
             var counts: [String: Int] = [:]
             for t in said { for x in Set(telling(t)) where !own.contains(x) { counts[x, default: 0] += 1 } }

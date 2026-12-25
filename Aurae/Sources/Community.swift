@@ -976,7 +976,7 @@ enum Parse {
         }
         d.top = lines(after: "Top Notes", until: ["Heart Notes", "Base Notes"], max: 15)
         d.heart = lines(after: "Heart Notes", until: ["Base Notes"], max: 15)
-        d.base = lines(after: "Base Notes", until: ["Rating", "Ratings", "Scent", "Perfumer", "Reviews", "Statements"], max: 15)
+        d.base = lines(after: "Base Notes", until: ["Rating", "Ratings", "Scent", "Perfumer", "Reviews", "Statements", "Videos", "YouTube", "Photos"], max: 15)
         d.accords = lines(after: "Main accords", until: ["Fragrance Pyramid", "Top Notes", "Notes"], max: 6)
         return d
     }
