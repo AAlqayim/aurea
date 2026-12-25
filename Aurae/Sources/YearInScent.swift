@@ -180,7 +180,7 @@ struct YearStory: View {
             .foregroundStyle(Theme.cream)
         case .shelf:
             VStack(alignment: .leading, spacing: 14) {
-                CountUp(to: summary.shelf.count).font(Theme.display(130)).minimumScaleFactor(0.5).lineLimit(1)
+                YearCount(to: summary.shelf.count).font(Theme.display(130)).minimumScaleFactor(0.5).lineLimit(1)
                 Text("perfumes on your shelf, from \(summary.houses) house\(summary.houses == 1 ? "" : "s").").font(Theme.display(30))
                 if let h = summary.topHouse {
                     Text("\(h.name) leads with \(h.count).").font(Theme.label(17)).opacity(0.85)
@@ -274,7 +274,7 @@ struct YearCard: View {
     }
 }
 
-private struct CountUp: View {
+private struct YearCount: View {
     let to: Int
     @State private var n = 0
     var body: some View {
