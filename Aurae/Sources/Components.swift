@@ -136,23 +136,73 @@ struct PyramidGlyph: View {
     }
 }
 
-struct StarRating: View {
-    let value: Int
-    var size: CGFloat = 26
-    var onTap: ((Int) -> Void)? = nil
+extension Double {
+    /// "4" or "4.5"
+    var stars: String { truncatingRemainder(dividingBy: 1) == 0 ? String(Int(self)) : String(format: "%.1f", self) }
+}
+
+/// Five stars showing a rating in halves.
+struct StarsLine: View {
+    let value: Double
+    var size: CGFloat = 9
+    var spacing: CGFloat = 2
+    var color: Color = Theme.gold
+    var showsEmpty = false
+    static func symbol(_ i: Int, _ value: Double) -> String {
+        value >= Double(i) ? "star.fill" : (value >= Double(i) - 0.5 ? "star.leadinghalf.filled" : "star")
+    }
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: spacing) {
             ForEach(1...5, id: \.self) { i in
-                Image(systemName: i <= value ? "star.fill" : "star")
-                    .font(.system(size: size, weight: .semibold))
-                    .foregroundStyle(i <= value ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.muted.opacity(0.5)))
-                    .scaleEffect(i <= value ? 1.0 : 0.9)
-                    .symbolEffect(.bounce, value: i <= value)
-                    .onTapGesture { onTap?(i) }
-                    .animation(Theme.bouncy.delay(Double(i) * 0.03), value: value)
+                if showsEmpty || value > Double(i) - 1 {
+                    Image(systemName: Self.symbol(i, value)).foregroundStyle(value > Double(i) - 1 ? color : Theme.muted)
+                }
             }
         }
+        .font(.system(size: size))
+        .accessibilityElement().accessibilityLabel("\(value.stars) stars")
+    }
+}
+
+/// Tap the left or right half of a star, or slide across them.
+struct StarRating: View {
+    let value: Double
+    var size: CGFloat = 26
+    var onTap: ((Double) -> Void)? = nil
+    var onSlide: ((Double) -> Void)? = nil
+    private var cell: CGFloat { size + 9 }
+
+    private func rating(at x: CGFloat) -> Double { min(5, max(0.5, (Double(x / cell) * 2).rounded(.up) / 2)) }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(1...5, id: \.self) { i in
+                let on = value > Double(i) - 1
+                Image(systemName: StarsLine.symbol(i, value))
+                    .font(.system(size: size, weight: .semibold))
+                    .foregroundStyle(on ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.muted.opacity(0.5)))
+                    .scaleEffect(on ? 1.0 : 0.9)
+                    .symbolEffect(.bounce, value: on)
+                    .frame(width: cell, height: 44)
+                    .animation(Theme.bouncy.delay(Double(i) * 0.02), value: value)
+            }
+        }
+        .contentShape(Rectangle())
+        .gesture(SpatialTapGesture().onEnded { onTap?(rating(at: $0.location.x)) })
+        .simultaneousGesture(DragGesture(minimumDistance: 10).onChanged { g in
+            if abs(g.translation.width) > abs(g.translation.height) { onSlide?(rating(at: g.location.x)) }
+        })
         .sensoryFeedback(.selection, trigger: value)
+        .accessibilityElement()
+        .accessibilityLabel("Your rating")
+        .accessibilityValue(value == 0 ? "Not rated" : "\(value.stars) stars")
+        .accessibilityAdjustableAction { d in
+            switch d {
+            case .increment: onSlide?(min(5, value + 0.5))
+            case .decrement: onSlide?(max(0.5, value - 0.5))
+            @unknown default: break
+            }
+        }
     }
 }
 
@@ -278,23 +328,25 @@ struct LikeRating: View {
     @Environment(UserStore.self) private var store
     @State private var burst = 0
 
-    private static let words = ["Tap a star", "Not for me", "Meh", "It's OK", "I like it", "I love it"]
+    private static let words = ["Tap a star", "Can't stand it", "Not for me", "Not great", "Meh", "Nearly OK", "It's OK", "Quite nice", "I like it", "Really like it", "I love it"]
 
     var body: some View {
         let r = store.entry(perfumeId).rating
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Did you like it?").font(Theme.label(13, .semibold)).foregroundStyle(Theme.muted)
-                Text(Self.words[r])
-                    .font(Theme.display(20)).foregroundStyle(Theme.cream)
+                Text(Self.words[min(10, Int(r * 2))])
+                    .font(Theme.display(20)).foregroundStyle(Theme.cream).lineLimit(1).minimumScaleFactor(0.7)
                     .contentTransition(.numericText())
                     .id(r)
                     .transition(.push(from: .bottom))
             }
             Spacer()
-            StarRating(value: r, size: 24) { v in
+            StarRating(value: r, size: 24, onTap: { v in
                 withAnimation(Theme.bouncy) { store.setRating(v, perfumeId) }
-            }
+            }, onSlide: { v in
+                withAnimation(Theme.bouncy) { store.setRating(v, perfumeId, toggles: false) }
+            })
         }
         .padding(16)
         .card()

@@ -113,7 +113,8 @@ enum ShelfItem: Identifiable, Hashable {
 
 struct PerfumeUserData: Codable, Hashable {
     var shelves: Set<Shelf> = []
-    var rating: Int = 0
+    /// 0 = not rated, otherwise 0.5 to 5 in half stars.
+    var rating: Double = 0
     var votes: [VoteKind: Int] = [:]
     var wear: Set<WearTime> = []
 }
@@ -244,8 +245,10 @@ final class UserStore {
             .sorted { $0.name < $1.name }
     }
 
-    func setRating(_ value: Int, _ id: String) {
+    /// Tapping the rating a perfume already has clears it; sliding just sets it.
+    func setRating(_ value: Double, _ id: String, toggles: Bool = true) {
         var e = entry(id)
+        if !toggles, e.rating == value { return }
         e.rating = (e.rating == value) ? 0 : value
         data[id] = e
         save()
@@ -274,7 +277,7 @@ final class UserStore {
         reviews.append(review)
         if review.rating > 0 {
             var e = entry(review.perfumeId)
-            e.rating = review.rating
+            e.rating = Double(review.rating)
             data[review.perfumeId] = e
         }
         save()

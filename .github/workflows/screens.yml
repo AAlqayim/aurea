@@ -47,9 +47,12 @@ jobs:
           exit 0
           fi
           sleep 30
-          shot 02-live 40 -demo -screen live
-          shot 04-sauvage 25 -demo -screen sauvage
-          shot 06-web 30 -demo -screen web
+          xcrun simctl privacy "$UDID" grant camera com.aalqayim.aurae || true
+          shot 01-scan 110 -demo -screen scan
+          shot 02-layton 25 -demo -screen perfume
+          shot 03-shelf 15 -demo -screen shelf
+          shot 04-search 12 -demo -screen search
+          shot 05-oud 15 -demo -screen p:oud-wood
           cp "$(xcrun simctl get_app_container "$UDID" com.aalqayim.aurae data)/Documents/timing.txt" shots/timing.txt || true
       - name: Put screenshots on a temporary branch
         if: always()

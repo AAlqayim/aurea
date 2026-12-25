@@ -130,6 +130,10 @@ struct Taste {
     var notes: [String: Double] = [:]
     /// How many perfumes it was learned from.
     var evidence = 0
+    fileprivate var samples: [Sample] = []
+
+    /// One of your perfumes: how much you like it (-1...1), how much it counts, and how it smells.
+    fileprivate struct Sample { let name: String; let stars: Double; let liking: Double; let counts: Double; let smell: Smell }
 
     static let needed = 3
     var isReady: Bool { evidence >= Self.needed }
@@ -138,6 +142,8 @@ struct Taste {
         let percent: Int
         let likes: [String]
         let doubts: [String]
+        /// The perfume of yours that says most about this one.
+        let because: String?
         var words: String {
             switch percent {
             case 80...: "Very much your taste"
@@ -148,58 +154,108 @@ struct Taste {
         }
     }
 
-    /// Stars count most. Without stars, owning or wanting something is a gentle hint.
-    static func weight(_ e: PerfumeUserData) -> Double {
-        switch e.rating {
-        case 5: return 1
-        case 4: return 0.7
-        case 3: return 0.1
-        case 2: return -0.6
-        case 1: return -1
-        default:
-            if e.shelves.contains(.signature) { return 0.8 }
-            if e.shelves.contains(.have) { return 0.4 }
-            if e.shelves.contains(.want) { return 0.25 }
-            return 0
+    /// How much you like it, and how much that opinion counts. Stars always outweigh owning something without rating it;
+    /// a middling rating says little, a clear one says a lot.
+    static func opinion(_ e: PerfumeUserData) -> (liking: Double, counts: Double)? {
+        if e.rating > 0 {
+            let likings = [-1, -1, -0.8, -0.55, -0.28, 0.05, 0.38, 0.7, 0.88, 1], counts = [1, 1, 1, 0.9, 0.7, 0.4, 0.7, 1, 1.1, 1.25]
+            let i = min(9, max(0, Int((e.rating * 2).rounded()) - 1))
+            return (likings[i], counts[i])
+        }
+        if e.shelves.contains(.signature) { return (0.85, 1) }
+        if e.shelves.contains(.have) { return (0.35, 0.45) }
+        if e.shelves.contains(.want) { return (0.3, 0.3) }
+        return nil
+    }
+
+    /// A smell as a set of directions. Things most perfumes share, like "woody", count for less than what sets one apart.
+    struct Smell {
+        var accords: [String: Double] = [:]
+        var notes: [String: Double] = [:]
+
+        @MainActor private static let rarity: (accords: [String: Double], notes: [String: Double], total: Double) = {
+            var a: [String: Double] = [:], n: [String: Double] = [:], total = 0.0
+            for p in Catalog.shared.perfumes {
+                guard let f = FactsStore.shared.facts(p.id) else { continue }
+                total += 1
+                for x in Set(f.accords.prefix(8).map(\.name)) { a[x, default: 0] += 1 }
+                for x in Set(f.notes.map { $0.lowercased() }) { n[x, default: 0] += 1 }
+            }
+            return (a, n, max(1, total))
+        }()
+
+        @MainActor init(_ f: ScentFacts) {
+            let r = Self.rarity
+            for a in f.accords.prefix(8) { accords[a.name] = a.strength * log(1 + r.total / (r.accords[a.name] ?? 1)) }
+            for n in Set(f.notes.map({ $0.lowercased() })) { notes[n] = log(1 + r.total / (r.notes[n] ?? 1)) }
+        }
+
+        private static func alike(_ a: [String: Double], _ b: [String: Double]) -> Double? {
+            guard !a.isEmpty, !b.isEmpty else { return nil }
+            let dot = a.reduce(0) { $0 + $1.value * (b[$1.key] ?? 0) }
+            let size = sqrt(a.values.reduce(0) { $0 + $1 * $1 } * b.values.reduce(0) { $0 + $1 * $1 })
+            return size > 0 ? dot / size : 0
+        }
+        /// 0 = nothing in common, 1 = the same.
+        func likeness(to o: Smell) -> Double {
+            switch (Self.alike(accords, o.accords), Self.alike(notes, o.notes)) {
+            case let (a?, n?): a * 0.7 + n * 0.3
+            case let (a?, nil): a
+            case let (nil, n?): n
+            default: 0
+            }
         }
     }
 
     @MainActor
     static func learn(from store: UserStore, excluding: String? = nil) -> Taste {
         var t = Taste()
+        var sums: (a: [String: Double], n: [String: Double]) = ([:], [:]), weights = sums
         for (id, e) in store.data where id != excluding {
-            let w = weight(e)
-            guard w != 0, let f = FactsStore.shared.facts(id), f.isUseful else { continue }
+            guard let o = opinion(e), let f = FactsStore.shared.facts(id), f.isUseful else { continue }
             t.evidence += 1
-            for a in f.accords.prefix(8) { t.accords[a.name, default: 0] += w * a.strength / 100 }
-            for n in Set(f.notes.map { $0.lowercased() }) { t.notes[n, default: 0] += w }
+            t.samples.append(Sample(name: f.name, stars: e.rating, liking: o.liking, counts: o.counts, smell: Smell(f)))
+            for a in f.accords.prefix(8) {
+                sums.a[a.name, default: 0] += o.liking * o.counts * a.strength / 100
+                weights.a[a.name, default: 0] += o.counts * a.strength / 100
+            }
+            for n in Set(f.notes.map({ $0.lowercased() })) { sums.n[n, default: 0] += o.liking * o.counts; weights.n[n, default: 0] += o.counts }
         }
-        func scale(_ d: [String: Double]) -> [String: Double] {
-            let m = d.values.map(abs).max() ?? 0
-            return m > 0 ? d.mapValues { $0 / m } : d
+        // An average, so owning many woody perfumes doesn't by itself make woody a favourite; one perfume alone proves little.
+        func settle(_ s: [String: Double], _ w: [String: Double]) -> [String: Double] {
+            let v = s.reduce(into: [String: Double]()) { $0[$1.key] = $1.value / ((w[$1.key] ?? 0) + 0.8) }
+            let m = v.values.map(abs).max() ?? 0
+            return m > 0 ? v.mapValues { $0 / m } : v
         }
-        t.accords = scale(t.accords)
-        t.notes = scale(t.notes)
+        t.accords = settle(sums.a, weights.a)
+        t.notes = settle(sums.n, weights.n)
         return t
     }
 
+    /// What you'd likely think of it: your opinions of the perfumes that smell most like it, the closest counting far more than the rest.
+    /// A low rating therefore pulls down its lookalikes and leaves everything else alone.
+    @MainActor
     func match(_ f: ScentFacts) -> Match? {
         guard isReady, f.isUseful else { return nil }
-        // Average preference over the perfume's accords, weighted by how strong each accord is.
-        var sum = 0.0, total = 0.0
-        for a in f.accords.prefix(8) { sum += (accords[a.name] ?? 0) * a.strength; total += a.strength }
-        let accordScore = total > 0 ? sum / total : 0
-        let noteValues = Set(f.notes.map { $0.lowercased() }).compactMap { notes[$0] }
-        let noteScore = noteValues.isEmpty ? 0 : noteValues.reduce(0, +) / Double(noteValues.count)
-        let score = f.accords.isEmpty ? noteScore : (noteValues.isEmpty ? accordScore : accordScore * 0.7 + noteScore * 0.3)
-        // 0 (no preference either way) sits a little under half; the curve keeps extremes believable.
-        let percent = Int((100 / (1 + exp(-(score * 4.2 - 0.7)))).rounded())
+        let smell = Smell(f)
+        var sum = 0.0, total = 0.07
+        var closest: (sample: Sample, pull: Double, likeness: Double)?
+        for s in samples {
+            let near = s.smell.likeness(to: smell), pull = s.counts * pow(near, 2.5)
+            sum += s.liking * pull; total += pull
+            if pull > (closest?.pull ?? 0) { closest = (s, pull, near) }
+        }
+        let percent = Int((50 + 47 * sum / total).rounded())
         let ranked = f.accords.prefix(8).map { ($0.name, (accords[$0.name] ?? 0) * $0.strength) }.sorted { $0.1 > $1.1 }
-        let noteLikes = f.notes.filter { (notes[$0.lowercased()] ?? 0) > 0.45 }.map { $0.lowercased() }
-        let likes = ranked.filter { $0.1 > 20 }.map(\.0) + noteLikes
+        let noteLikes = f.notes.filter { (notes[$0.lowercased()] ?? 0) > 0.6 }.map { $0.lowercased() }
+        let likes = ranked.filter { $0.1 > 25 }.map(\.0) + noteLikes
+        var because: String?
+        if let c = closest, c.likeness > 0.3 {
+            because = c.sample.stars > 0 ? "Close to \(c.sample.name), which you gave \(c.sample.stars.stars) star\(c.sample.stars == 1 ? "" : "s")" : "Close to \(c.sample.name) on your shelf"
+        }
         return Match(percent: max(3, min(97, percent)),
-                     likes: Array(NSOrderedSet(array: likes)).compactMap { $0 as? String }.prefix(3).map { $0 },
-                     doubts: ranked.reversed().filter { $0.1 < -12 }.prefix(2).map(\.0))
+                     likes: percent < 45 ? [] : Array(NSOrderedSet(array: likes)).compactMap { $0 as? String }.prefix(3).map { $0 },
+                     doubts: ranked.reversed().filter { $0.1 < -12 }.prefix(2).map(\.0), because: because)
     }
 
     var favouriteNotes: [String] { notes.filter { $0.value > 0.25 }.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(10).map(\.key) }
@@ -231,7 +287,8 @@ struct TasteMatchCard: View {
                         if !m.likes.isEmpty {
                             Text("You tend to like \(m.likes.formatted(.list(type: .and)))").font(Theme.label(13)).foregroundStyle(Theme.muted)
                         }
-                        if !m.doubts.isEmpty {
+                        if let b = m.because { Text(b).font(Theme.label(13)).foregroundStyle(Theme.muted) }
+                        else if !m.doubts.isEmpty {
                             Text("Less so \(m.doubts.formatted(.list(type: .and)))").font(Theme.label(13)).foregroundStyle(Theme.muted)
                         }
                     }
@@ -397,8 +454,8 @@ extension ShelfItem {
 }
 
 extension UserStore {
-    /// Owned perfumes, leaving out the ones rated one or two stars.
-    var enjoyed: [ShelfItem] { owned.filter { let r = entry($0.id).rating; return r == 0 || r > 2 } }
+    /// Owned perfumes, leaving out the ones rated two and a half stars or less.
+    var enjoyed: [ShelfItem] { owned.filter { let r = entry($0.id).rating; return r == 0 || r > 2.5 } }
 
     var owned: [ShelfItem] {
         var seen = Set<String>()

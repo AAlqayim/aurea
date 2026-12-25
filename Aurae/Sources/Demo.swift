@@ -30,7 +30,7 @@ enum Demo {
         guard isOn else { return }
         let ids = Catalog.shared.perfumes.map(\.id)
         func id(_ s: String) -> String? { ids.first { $0.hasSuffix(s) } ?? ids.first { $0.contains(s) } }
-        for (s, stars) in [("oud-wood", 5), ("tobacco-vanille", 5), ("baccarat-rouge-540", 4), ("acqua-di-gi", 4), ("khamrah", 4), ("sauvage", 2), ("terre-d-hermes", 0)] {
+        for (s, stars) in [("oud-wood", 5), ("tobacco-vanille", 4.5), ("baccarat-rouge-540", 3.5), ("acqua-di-gi", 4), ("khamrah", 4), ("sauvage", 2), ("terre-d-hermes", 0)] {
             guard let i = id(s) else { continue }
             store.toggle(.have, i)
             if stars > 0 { store.setRating(stars, i) }
@@ -65,6 +65,6 @@ enum Demo {
         }
     }
     static var tab: Tab? {
-        switch screen { case "shelf", "insights": .collection; case "search": .search; case "more": .more; case "notes": .notes; default: nil }
+        switch screen { case "shelf", "insights": .collection; case "search", "scan": .search; case "more": .more; case "notes": .notes; default: nil }
     }
 }

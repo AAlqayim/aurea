@@ -168,7 +168,7 @@ enum Normal {
         return ((kept.isEmpty ? all : kept).sorted(), extrait)
     }
 
-    private static func oneLetterApart(_ a: String, _ b: String) -> Bool {
+    static func oneLetterApart(_ a: String, _ b: String) -> Bool {
         let x = Array(a), y = Array(b)
         guard abs(x.count - y.count) <= 1, min(x.count, y.count) >= 5 else { return false }
         var i = 0
@@ -198,7 +198,7 @@ enum Normal {
         return max(0, s)
     }
 
-    private static let flankers: Set<String> = ["intense", "intenso", "elixir", "sport", "noir", "night", "nuit", "absolu", "absolute", "absolue", "parfum", "extreme", "privee", "prive", "legere", "summer", "ete", "blue", "bleu", "gold", "rose",
+    static let flankers: Set<String> = ["intense", "intenso", "elixir", "sport", "noir", "night", "nuit", "absolu", "absolute", "absolue", "parfum", "extreme", "privee", "prive", "legere", "summer", "ete", "blue", "bleu", "gold", "rose",
                                                 "oud", "exclusif", "edition", "limited", "collector", "fraiche", "fresh", "cologne", "mist", "hair", "body", "lotion", "oil", "deodorant", "aqua", "eau", "royal", "black", "white", "red", "man", "woman", "homme", "femme", "qahwa", "dukhan"]
     /// "XJ 1861 Naxos" for "Naxos": the full name plus a couple of harmless words. Never a flanker such as Elixir or Sport.
     static func longerName(_ name: String, _ house: String, of wn: String, _ wh: String) -> Bool {

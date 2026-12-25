@@ -13,6 +13,9 @@ struct CollectionView: View {
     @State private var filter = ""
     @AppStorage("aurae.shelf.sort") private var sort: Sort = .name
     @Namespace private var ns
+    @State private var scanning = false
+    @State private var pendingRoute: Route?
+    @Environment(\.navigate) private var navigate
 
     var body: some View {
         ScrollView {
@@ -27,6 +30,11 @@ struct CollectionView: View {
                         .accessibilityAddTraits(page == p ? .isSelected : [])
                     }
                     Spacer()
+                    Button { scanning = true } label: {
+                        Image(systemName: "barcode.viewfinder").font(.system(size: 19, weight: .light)).foregroundStyle(Theme.cream)
+                            .frame(width: 42, height: 42).overlay(Circle().strokeBorder(Theme.cream.opacity(0.16)))
+                    }
+                    .buttonStyle(PressableStyle()).accessibilityLabel("Scan a perfume to add it")
                 }
                 .padding(.horizontal, 20)
                 switch page {
@@ -42,6 +50,9 @@ struct CollectionView: View {
         .modifier(StatusFade())
         .toolbar(.hidden, for: .navigationBar)
         .sensoryFeedback(.selection, trigger: shelf)
+        .fullScreenCover(isPresented: $scanning, onDismiss: { if let r = pendingRoute { pendingRoute = nil; navigate(r) } }) {
+            ScanView { pendingRoute = $0 }
+        }
     }
 
     private var shown: [ShelfItem] {
@@ -121,9 +132,7 @@ private struct ShelfRow: View {
                     Text(item.house).font(Theme.label(13)).foregroundStyle(Theme.muted).lineLimit(1)
                     HStack(spacing: 10) {
                         if rating > 0 {
-                            HStack(spacing: 2) { ForEach(0..<rating, id: \.self) { _ in Image(systemName: "star.fill") } }
-                                .font(.system(size: 9)).foregroundStyle(Theme.gold)
-                                .accessibilityElement().accessibilityLabel("\(rating) stars")
+                            StarsLine(value: rating, size: 10)
                         }
                         if worn > 0 { Text("Worn \(worn)\u{00D7}").font(Theme.label(12)).foregroundStyle(Theme.muted) }
                     }
@@ -218,7 +227,7 @@ struct MoreView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("About Aurae").font(Theme.display(18)).foregroundStyle(Theme.cream)
-                    Text("An independent perfume companion. Searches Scento, Fragrantica and Parfumo; weather by Open-Meteo. Your shelf, stars, diary and taste stay on this phone.")
+                    Text("An independent perfume companion. Searches Scento, Fragrantica and Parfumo; weather by Open-Meteo; barcodes by Open Beauty Facts (open data, ODbL) and UPCitemdb. Your shelf, stars, diary and taste stay on this phone.")
                         .font(Theme.label(13)).foregroundStyle(Theme.muted)
                 }
                 .padding(16)
@@ -375,7 +384,7 @@ struct CompareView: View {
                     row("Year", entries) { Text($0.facts?.year.map(String.init) ?? "\u{2013}") }
                     row("Your stars", entries) { e in
                         let r = store.entry(e.id).rating
-                        Text(r == 0 ? "\u{2013}" : String(repeating: "\u{2605}", count: r)).foregroundStyle(Theme.gold)
+                        if r == 0 { Text("\u{2013}").foregroundStyle(Theme.gold) } else { StarsLine(value: r, size: 11) }
                     }
                     if entries.contains(where: { $0.facts?.fragrantica == nil && $0.facts?.parfumo == nil }) {
                         Text(FactsStore.shared.catchingUp ? "Reading the missing figures\u{2026}" : "A dash means the figure couldn't be read here. Opening that perfume usually fills it in.")

@@ -20,3 +20,7 @@ Every push to `main` builds an unsigned IPA (Actions → latest run, or Releases
 - Every perfume page has **Fragrantica** and **Parfumo** buttons that open that perfume's real page in an in-app browser,
   so you read their live reviews, ratings and rankings there. Aurae doesn't copy or store their content.
 - Live perfumes can go on your shelves, be rated, voted on and reviewed, all stored on the device.
+
+---
+
+© 2026 Ali Alqayim. All rights reserved.

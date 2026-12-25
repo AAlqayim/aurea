@@ -6,7 +6,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.2.2"
+    MARKETING_VERSION: "2.3"
     CURRENT_PROJECT_VERSION: "1"
 targets:
   Aurae:
@@ -26,6 +26,7 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIUserInterfaceStyle: Dark
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_NSCameraUsageDescription: "Aurae uses the camera to read a perfume's barcode or the name on its box. Pictures stay on this phone."
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
     scheme:

@@ -194,6 +194,7 @@ struct SearchView: View {
     @State private var showSimilarPicker = false
     @Environment(\.navigate) private var navigate
     @State private var pendingRoute: Route?
+    @State private var scanning = Demo.screen == "scan"
     @Environment(UserStore.self) private var store
     @FocusState private var focused: Bool
 
@@ -217,6 +218,9 @@ struct SearchView: View {
         .modifier(StatusFade())
         .toolbar(.hidden, for: .navigationBar)
         .task(id: query) { await model.run(query) }
+        .fullScreenCover(isPresented: $scanning, onDismiss: { if let r = pendingRoute { pendingRoute = nil; navigate(r) } }) {
+            ScanView { pendingRoute = $0 }
+        }
         .sheet(isPresented: $showNoteFinder) {
             NoteFinderSheet().presentationCornerRadius(28)
         }
@@ -252,6 +256,11 @@ struct SearchView: View {
                 Button { query = "" } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.muted)
                 }
+            } else {
+                Button { focused = false; scanning = true } label: {
+                    Image(systemName: "barcode.viewfinder").font(.system(size: 19, weight: .light)).foregroundStyle(Theme.gold).frame(width: 36, height: 44)
+                }
+                .accessibilityLabel("Scan a barcode or label")
             }
         }
         .padding(.horizontal, 14)
@@ -268,6 +277,10 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: 30) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Explore").font(Theme.eyebrow).foregroundStyle(Theme.muted)
+                Button { scanning = true } label: {
+                    EntryRow(symbol: "barcode.viewfinder", title: "Scan a perfume", caption: "A barcode, or the name on the box or bottle")
+                }
+                .buttonStyle(PressableStyle(scale: 0.98))
                 NavigationLink(value: Route.top) {
                     EntryRow(symbol: "chart.bar", title: "Top charts", caption: "Highest-rated worldwide, by gender and year")
                 }
@@ -434,13 +447,7 @@ struct SearchView: View {
     }
 
     private func shelve(_ hit: SearchHit, _ shelf: Shelf) {
-        let id: String
-        if let l = hit.local { id = l.id }
-        else {
-            let ref = hit.scento?.asRemote ?? (hit.web ?? WebPerfume(name: hit.name, house: hit.house)).asRemote
-            store.register(ref)
-            id = ref.id
-        }
+        let id = store.id(for: hit)
         if !store.isOn(shelf, id) { store.toggle(shelf, id) }
     }
 

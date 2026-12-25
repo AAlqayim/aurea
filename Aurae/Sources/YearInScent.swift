@@ -39,7 +39,7 @@ struct YearSummary {
         if let top = worn.max(by: { ($0.value.count, $1.key) < ($1.value.count, $0.key) }), top.value.count > 1, let item = ShelfItem(id: top.key, store: store) {
             star = item; starReason = "Worn \(top.value.count) times, more than any other"
         } else if let best = shelf.max(by: { store.entry($0.id).rating < store.entry($1.id).rating }), store.entry(best.id).rating >= 4 {
-            star = best; starReason = "You gave it \(store.entry(best.id).rating) stars"
+            star = best; starReason = "You gave it \(store.entry(best.id).rating.stars) stars"
         }
     }
 

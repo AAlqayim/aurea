@@ -66,7 +66,7 @@ struct TodaysPick: View {
     private var ranked: [(ShelfItem, String?)] {
         store.enjoyed.map { i -> (ShelfItem, Double, String?) in
             let f = Mood.fit(i)
-            var s = f.score + Double(store.entry(i.id).rating) * 0.12
+            var s = f.score + store.entry(i.id).rating * 0.12
             if let last = store.wearLog[i.id]?.max(), !Calendar.current.isDateInToday(last), Date().timeIntervalSince(last) < 2 * 86400 { s -= 2 }
             if store.woreToday(i.id) { s += 10 }
             return (i, s, f.reason)
@@ -165,7 +165,7 @@ struct ForYou: View {
     private func ranked(_ taste: Taste) -> [(ShelfItem, Int)] {
         let ids = Set(Catalog.shared.perfumes.map(\.id)).union(FactsStore.shared.all.keys)
         return ids.filter(untouched).compactMap { id -> (ShelfItem, Int)? in
-            guard let i = ShelfItem(id: id, store: store), let f = FactsStore.shared.facts(id), let m = taste.match(f), m.percent >= 50 else { return nil }
+            guard let i = ShelfItem(id: id, store: store), let f = FactsStore.shared.facts(id), let m = taste.match(f), m.percent >= 56 else { return nil }
             return (i, m.percent)
         }
         .sorted { ($0.1, $1.0.name) > ($1.1, $0.0.name) }
@@ -250,7 +250,7 @@ struct ShareCardView: View {
     let house: String
     let liquid: [Color]
     let accords: [String]
-    let rating: Int
+    let rating: Double
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
@@ -268,9 +268,7 @@ struct ShareCardView: View {
                 }
                 HStack(spacing: 6) {
                     if rating > 0 {
-                        ForEach(1...5, id: \.self) { i in
-                            Image(systemName: i <= rating ? "star.fill" : "star").foregroundStyle(i <= rating ? Theme.cream : Theme.muted)
-                        }
+                        StarsLine(value: rating, size: 16, spacing: 6, color: Theme.cream, showsEmpty: true)
                     }
                     Spacer()
                     AuraMark().frame(width: 26, height: 26)
